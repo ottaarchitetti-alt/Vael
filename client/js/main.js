@@ -7,19 +7,22 @@ import { Net } from './net.js';
 import { SKILLS, weaponSkill } from '/shared/data/classes.js';
 import { ITEMS } from '/shared/data/items.js';
 import { BIOMES } from '/shared/data/mythic.js';
-import { hkey } from '/shared/rules.js';
+import { hkey, hexDist } from '/shared/rules.js';
 import { LOOK, HAIR_STYLES, BEARDS, ACCESSORIES } from '/shared/data/heroes.js';
 import { renderLobby } from './ui/lobby.js';
 import { renderQuests } from './ui/quests.js';
 import { renderTop, renderParty, renderLogList, renderTravel, renderMenu, tileTooltip } from './ui/hud.js';
 import { renderEvent, renderTown, renderCamp, renderChapter, renderMythic, renderEnding, renderGameOver } from './ui/panels.js';
 import { renderSheet } from './ui/sheet.js';
-import { renderCombat, validTargets } from './ui/combatui.js';
+import { renderCombat, validTargets, enemyTargets } from './ui/combatui.js';
 import { esc, toast } from './ui/util.js';
 import { renderTitle } from './ui/menu.js';
 import { loadSpriteOverrides } from './render/rig.js';
 import { renderCoach } from './ui/coach.js';
 import { renderAbyss, renderAbyssPanel } from './ui/abyss.js';
+import { renderMasterPanel, showMasterCue, showMasterSay, masterMapView, iAmMaster } from './ui/master.js';
+import { MASTER } from '/shared/data/master.js';
+import { showRecap, randomNpc } from './ui/mastertools.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -30,6 +33,10 @@ const battle = new BattleView(engine, $('overlay3d'));
 const tooltip = document.createElement('div');
 tooltip.id = 'tooltip';
 document.body.appendChild(tooltip);
+// pannello del Master (mano di carte) e avviso delle carte giocate
+const masterUi = document.createElement('div');
+masterUi.id = 'masterui';
+$('ui').appendChild(masterUi);
 
 const app = {
   state: null, players: [], me: null, ui: { questMin: (() => { try { return !!localStorage.getItem('vael_qmin'); } catch { return false; } })() }, ping: 0, invite: null, code: null, engine,
@@ -139,7 +146,7 @@ function render() {
     document.body.dataset.phase = 'lobby';
     useView(world);
     world.sync(demoState([]), new Set());
-    for (const id of ['hud', 'party', 'quests', 'bottom', 'combatui', 'modal', 'coach']) $(id).innerHTML = '';
+    for (const id of ['hud', 'party', 'quests', 'bottom', 'combatui', 'modal', 'coach', 'masterui']) $(id).innerHTML = '';
     $('modal').classList.remove('on');
     $('logpanel').style.display = 'none';
     keepFocus(() => { $('center').innerHTML = renderTitle(app); });
@@ -151,7 +158,7 @@ function render() {
     const demo = demoState(s.heroes);
     world.sync(demo, new Set());
     world.follow = true;
-    for (const id of ['hud', 'party', 'quests', 'bottom', 'combatui', 'modal', 'coach']) $(id).innerHTML = '';
+    for (const id of ['hud', 'party', 'quests', 'bottom', 'combatui', 'modal', 'coach', 'masterui']) $(id).innerHTML = '';
     $('logpanel').style.display = 'none';
     if (app.ui.modal) app.ui.modal = null;
     keepFocus(() => { $('center').innerHTML = renderLobby(app); });
@@ -171,12 +178,15 @@ function render() {
     battle.sync(s);
     $('combatui').innerHTML = renderCombat(app);
     const actor = s.combat.units.find((u) => u.id === s.combat.active);
-    battle.setTargets(app.ui.pending && actor ? validTargets(s.combat, actor, app.ui.pending.sk) || [] : []);
+    // il Master che sceglie il bersaglio di un nemico vede evidenziati gli eroi colpibili
+    if (app.ui.mEnemy && app.ui.mEnemy.uid !== s.combat.masterWait?.uid) app.ui.mEnemy = null;
+    battle.setTargets(app.ui.mEnemy && actor ? enemyTargets(s.combat, actor, app.ui.mEnemy.skill) || [] : app.ui.pending && actor ? validTargets(s.combat, actor, app.ui.pending.sk) || [] : []);
     if (s.combat.bossLine && app.ui.bossLineSeen !== s.combat.bossLine) setTimeout(() => { app.ui.bossLineSeen = s.combat.bossLine; }, 4000);
   } else {
     useView(world);
     $('combatui').innerHTML = '';
-    world.sync(s, s.phase === 'map' && !app.ui.modal ? reachable(s) : s.phase === 'abyss' && s.endless?.entering == null ? new Set((s.endless?.doors || []).map((d) => d.tile)) : new Set());
+    // il Master vede illuminate le caselle delle sue trappole
+    world.sync(masterMapView(app, s), iAmMaster(app) && s.phase === 'map' ? new Set((s.master.armed || []).map((x) => hkey(x.q, x.r))) : s.phase === 'map' && !app.ui.modal ? reachable(s) : s.phase === 'abyss' && s.endless?.entering == null ? new Set((s.endless?.doors || []).map((d) => d.tile)) : new Set());
     if (s.phase !== 'map') world.setPath(null);
   }
   // pannelli di fase
@@ -211,6 +221,22 @@ function render() {
     });
   }
   if (s.phase !== 'event') $('dice').classList.remove('show');
+  // Master: mano di carte (solo per lui) e avviso a tutto il tavolo quando gioca
+  keepFocus(() => { masterUi.innerHTML = app.ui.modal ? '' : renderMasterPanel(app); });
+  showMasterCue(app);
+  showMasterSay(app);
+  showRecap(app);
+  tickMasterTimer();
+  if (app.ui.mSel && !s.master?.hand?.some((c) => c.uid === app.ui.mSel)) app.ui.mSel = null;
+}
+
+// carta del Master in attesa di una casella: terreno da cambiare o trappola da nascondere
+function pendingTerrain() {
+  const s = app.state;
+  if (!iAmMaster(app) || s.phase !== 'map') return null;
+  const c = s.master.hand?.find((x) => x.uid === app.ui.mSel);
+  if (c && app.ui.mArm === c.uid) return { ...c, arm: true, radius: 0 };
+  return c?.type === 'terreno' ? c : null;
 }
 
 // ------------------ diario e chat ------------------
@@ -238,6 +264,9 @@ world.onTileClick = (t) => {
     return;
   }
   if (s.phase !== 'map') return;
+  const ter = pendingTerrain();
+  if (ter) { world.setPath(null); app.send({ type: ter.arm ? 'master_arm' : 'master_play', uid: ter.uid, q: t.q, r: t.r, bg: app.ui.mBg || undefined, hint: ter.arm ? app.ui.mHint || '' : undefined }).then((r) => { if (r?.ok) { app.ui.mSel = null; app.ui.mArm = null; app.ui.mHint = ''; render(); } }); return; }
+  if (iAmMaster(app)) return;
   const act = s.heroes.find((h) => h.id === s.travel.order?.[s.travel.cur]);
   if (act && !app.canControl(act)) { toast(`È il turno di ${act.name}`, 'info'); return; }
   if (s.travel.stage !== 'move') { if (s.travel.stage === 'roll') toast(`Prima tira il dado di ${act?.name || 'questo eroe'}`, 'info'); return; }
@@ -253,16 +282,48 @@ world.onHover = (t, x, y) => {
   tooltip.innerHTML = tileTooltip(app, t);
   tooltip.style.display = 'block';
   tooltip.style.left = x + 16 + 'px'; tooltip.style.top = y + 12 + 'px';
-  if (s.phase === 'map' && world.reach.has(hkey(t.q, t.r))) world.setPath(pathTo(s, t)); else world.setPath(null);
+  const ter = pendingTerrain();
+  // il Master vede in anteprima le caselle che la carta terreno cambierà
+  if (ter) world.setPath(Object.values(s.map.tiles).filter((o) => hexDist(o, t) <= (ter.radius || 0)));
+  else if (s.phase === 'map' && world.reach.has(hkey(t.q, t.r))) world.setPath(pathTo(s, t)); else world.setPath(null);
 };
 battle.onUnitClick = (id) => {
   const s = app.state, p = app.ui.pending;
+  if (app.ui.mEnemy && s.combat) {
+    const actor = s.combat.units.find((u) => u.id === s.combat.active);
+    if (!(enemyTargets(s.combat, actor, app.ui.mEnemy.skill) || []).includes(id)) { toast('Bersaglio non valido', 'bad'); return; }
+    return masterEnemySend({ skill: app.ui.mEnemy.skill, target: id });
+  }
   if (!p || !s.combat) return;
   const actor = s.combat.units.find((u) => u.id === s.combat.active);
   const ok = validTargets(s.combat, actor, p.sk) || [];
   if (!ok.includes(id)) { toast('Bersaglio non valido', 'bad'); return; }
   combatSend({ ...p.action, target: id });
 };
+
+// ordini del Master al nemico di turno
+function masterEnemySend(a) {
+  app.ui.mEnemy = null;
+  app.send({ type: 'master_enemy', ...a });
+  render();
+}
+// conto alla rovescia del turno del nemico: dopo MASTER_WAIT il nemico agisce da solo
+function tickMasterTimer() {
+  const s = app.state, t = s?.travel;
+  const lw = s?.combat?.legendWait;
+  const mw = (lw && { key: 'L' + lw.key, ms: lw.ms }) || s?.combat?.masterWait || (s?.phase === 'map' && (t?.stage === 'master' || t?.stage === 'dawn') ? { key: 't' + t.masterKey, ms: t.masterMs || MASTER.reactMs } : null);
+  if (!mw) { app.ui.mwKey = null; return; }
+  if (app.ui.mwKey !== mw.key) { app.ui.mwKey = mw.key; app.ui.mwStart = Date.now(); }
+  const el = document.querySelector('.mw-timer');
+  if (el) el.textContent = `⏳ ${Math.max(0, Math.ceil((mw.ms - (Date.now() - app.ui.mwStart)) / 1000))} s`;
+}
+setInterval(tickMasterTimer, 1000);
+function masterSay(text) {
+  text = String(text || '').trim();
+  if (!text) return;
+  const as = app.ui.npcSpeak && app.ui.npc ? app.ui.npc.name : undefined;
+  app.send({ type: 'master_say', text, as }).then((r) => { if (r?.ok && text === (app.ui.mSay || '').trim()) { app.ui.mSay = ''; render(); } });
+}
 
 function combatSend(a) {
   app.ui.pending = null; app.ui.cmenu = 'main';
@@ -291,7 +352,11 @@ const A = {
       if (!confirm("C'è una partita in corso: chiuderla? (I progressi non salvati andranno persi.)")) return;
       await app.send({ type: 'to_lobby' });
     }
-    if (d.mode === 'abyss') {
+    if (d.mode === 'master') {
+      if (ph === 'ending' || ph === 'gameover') await app.send({ type: 'to_lobby' });
+      const r = await app.send({ type: 'set_mode', mode: 'online', goal: 'master' });
+      if (!r?.ok) return;
+    } else if (d.mode === 'abyss') {
       if (ph === 'ending' || ph === 'gameover') await app.send({ type: 'to_lobby' });
       const r = await app.send({ type: 'set_mode', mode: 'local', goal: 'abyss' });
       if (!r?.ok) return;
@@ -309,6 +374,53 @@ const A = {
     render();
   },
   menu_resume: () => { app.ui.screen = null; render(); },
+  // ---- Master ----
+  master_claim: () => app.send({ type: 'master_claim' }),
+  master_release: () => app.send({ type: 'master_release' }),
+  mcard: (d) => { app.ui.mSel = d.uid && app.ui.mSel !== d.uid ? d.uid : null; app.ui.mBg = ''; app.ui.mArm = null; app.ui.mBuild = false; world.setPath(null); render(); },
+  marm: (d) => { app.ui.mSel = d.uid; app.ui.mArm = d.uid; render(); },
+  mpass: () => app.send({ type: 'master_pass' }),
+  mhero: (d) => { app.ui.mHero = d.hero; render(); },
+  mplay: (d) => app.send({ type: 'master_play', uid: d.uid, heroId: d.hero || undefined, bg: app.ui.mBg || undefined, enemies: app.ui.mBuild && app.ui.mEnc?.length ? app.ui.mEnc : undefined }).then((r) => { if (r?.ok) { app.ui.mSel = null; app.ui.mEnc = []; app.ui.mBuild = false; render(); } }),
+  // ---- strumenti del Master (Guida del Dungeon Master) ----
+  mtab: (d) => { app.ui.mTab = d.tab; render(); },
+  mui: (d) => { app.ui[d.k] = d.v; render(); },
+  mbuild: () => { app.ui.mBuild = !app.ui.mBuild; app.ui.mEnc ||= []; render(); },
+  menc: (d) => { app.ui.mEnc ||= []; if (d.op === 'add') app.ui.mEnc.push(d.id); else app.ui.mEnc.splice(Number(d.i), 1); render(); },
+  mcheck: (d) => { const u = app.ui; app.send({ type: 'master_check', heroId: d.hero, stat: u.mChkStat || 'str', dc: Number(u.mDc || 12), adv: Number(u.mAdv || 0), ok: u.mOk || 'oro', ko: u.mKo || 'danno', text: u.mChkText || '' }).then((r) => { if (r?.ok) { u.mChkText = ''; render(); } }); },
+  madv: (d) => app.send({ type: 'master_adv', mode: Number(d.mode) }),
+  use_insp: (d) => app.send({ type: 'use_inspiration', heroId: d.hero }),
+  minspire: (d) => app.send({ type: 'master_inspire', heroId: d.hero, text: app.ui.mInspText || '' }).then((r) => { if (r?.ok) { app.ui.mInspText = ''; render(); } }),
+  mreward: (d) => { if (d.kind === 'level' && !confirm('Concedere una tappa? Tutto il gruppo sale di un livello (una sola volta per atto).')) return; app.send({ type: 'master_reward', kind: d.kind, heroId: d.hero, base: app.ui.mItem || 'pozione' }); },
+  msecret: (d) => app.send({ type: 'master_secret', heroId: d.hero, stat: app.ui.mSecStat || 'luk' }),
+  mnpc: () => { app.ui.npc = randomNpc(); render(); },
+  mnpcspeak: () => { app.ui.npcSpeak = !app.ui.npcSpeak; render(); },
+  mrecap: () => app.send({ type: 'master_recap', text: app.ui.mRecap ?? app.state.master.recap?.text ?? '' }).then((r) => r?.ok && toast('Riepilogo mostrato a tutti', 'good')),
+  mnotes: () => app.send({ type: 'master_notes', text: app.ui.mNotes ?? '' }).then((r) => r?.ok && toast('Note salvate', 'good')),
+  mclock: (d) => { const a = { type: 'master_clock', op: d.op, id: d.id, d: Number(d.d || 1) }; if (d.op === 'add') Object.assign(a, { name: app.ui.mClockName || '', size: Number(app.ui.mClockSize || 6) }); app.send(a).then((r) => { if (r?.ok && d.op === 'add') { app.ui.mClockName = ''; render(); } }); },
+  emorale: (d) => masterEnemySend({ kind: d.kind }),
+  elegend: (d) => { if (d.a === 'colpo' && !d.id) { app.ui.mLegend = 'colpo'; return render(); } app.ui.mLegend = null; masterEnemySend({ kind: 'legendary', act: d.a, target: d.id }); },
+  elegendback: () => { app.ui.mLegend = null; render(); },
+  x_card: () => { if (confirm('Usare la Carta X? La scena verrà saltata per tutti, senza spiegazioni.')) app.send({ type: 'x_card' }); },
+  recap_close: (d) => { try { sessionStorage.setItem('vael_recap', d.seq); } catch {} document.getElementById('masterrecap')?.classList.remove('show'); },
+  mdiscard: (d) => { if (confirm('Scartare questa carta? Ne pescherai un\'altra all\'alba.')) app.send({ type: 'master_discard', uid: d.uid }).then((r) => { if (r?.ok) app.ui.mSel = null; }); },
+  mmin: () => { app.ui.mMin = !app.ui.mMin; render(); },
+  mall: () => { app.ui.mAll = app.ui.mAll === false; world.mapV = -1; render(); },
+  moverview: () => { if (!world.center) return; world.dist = 120; world.camTarget.copy(world.center); world.follow = false; },
+  mfollow: () => { world.dist = 30; world.follow = true; },
+  msay: (d) => masterSay(d.text || app.ui.mSay),
+  eskill: (d) => {
+    const s = app.state, c = s.combat, actor = c.units.find((u) => u.id === c.active);
+    const ids = enemyTargets(c, actor, d.skill);
+    if (ids === null) return masterEnemySend({ skill: d.skill });
+    if (!ids.length) { toast('Nessun bersaglio valido', 'bad'); return; }
+    app.ui.mEnemy = { uid: actor.id, skill: d.skill };
+    render();
+  },
+  etarget: (d) => masterEnemySend({ skill: app.ui.mEnemy?.skill, target: d.id }),
+  eback: () => { app.ui.mEnemy = null; render(); },
+  eauto: () => masterEnemySend({ kind: 'auto' }),
+  eautotoggle: () => masterEnemySend({ kind: 'auto_toggle' }),
   to_menu: () => { app.ui.screen = 'menu'; app.ui.modal = null; render(); },
   tut_exit: () => app.send({ type: 'to_lobby' }).then(() => { app.ui.screen = 'menu'; render(); }),
   coach_ok: (d) => { (app.ui.tutSeen ||= new Set()).add(d.id); app.ui.tutOpen = null; try { sessionStorage.setItem('vael_tut', JSON.stringify([...app.ui.tutSeen])); } catch {} render(); },
@@ -426,6 +538,8 @@ document.addEventListener('input', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && app.ui.modal) { app.ui.modal = null; render(); }
   if (e.key === 'Escape' && app.ui.pending) { app.ui.pending = null; render(); }
+  if (e.key === 'Escape' && app.ui.mEnemy) { app.ui.mEnemy = null; render(); }
+  if (e.key === 'Enter' && e.target.id === 'mSay') masterSay(e.target.value);
 });
 
 // avvio

@@ -3,11 +3,15 @@ import { SKILLS, CLASSES, weaponSkill } from '../shared/data/classes.js';
 import { ENEMIES, ENCOUNTERS } from '../shared/data/enemies.js';
 import { ITEMS } from '../shared/data/items.js';
 import { MYTHIC } from '../shared/data/mythic.js';
+import { MASTER, LEGENDARY } from '../shared/data/master.js';
+import { reveal } from './mapgen.js';
 import { heroDerived, heroSkills, STATUSES, ELEMENTS, hexDist } from '../shared/rules.js';
 
 const CHARGE_MULT = [1, 1.5, 2, 2.5];
 const CONTROL = ['stun', 'sleep', 'frozen', 'terror'];
 const ENEMY_DELAY = 1150;
+// modalità Master: quanto aspetta un nemico l'ordine del Master prima di agire d'istinto
+export const MASTER_WAIT = 45000;
 export const BATTLE_RANGE = 3;
 
 // ---------------- Creazione ----------------
@@ -109,6 +113,8 @@ const speedOf = (u) => u.spd * (u.statuses.haste ? 1.5 : 1) * (u.statuses.slow ?
 function newRound(g) {
   const c = g.s.combat;
   c.round++;
+  // azioni leggendarie: il boss guidato dal Master ne ha 3 per round
+  c.legendLeft = masterCommands(g) && c.units.some((u) => u.boss && u.alive) ? MASTER.legendary : 0;
   for (const u of c.units) u.acted = false;
   const list = c.units.filter((u) => u.alive).map((u) => [u, speedOf(u) + g.rng.int(0, 5) + (c.ambush && c.round === 1 && u.side === 'enemy' ? 50 : 0)]);
   list.sort((a, b) => b[1] - a[1]);
@@ -148,8 +154,20 @@ export function nextTurn(g) {
     g.changed();
     return later(g, () => nextTurn(g), 800);
   }
-  if (u.side === 'enemy') { g.changed(); later(g, () => enemyAct(g, u.id), ENEMY_DELAY); }
-  else g.changed();
+  if (u.side === 'enemy') {
+    g.changed();
+    if (masterCommands(g)) {
+      // il Master sceglie mossa e bersaglio; se tarda troppo il nemico agisce da solo
+      const key = `${c.round}:${c.turn}`;
+      c.masterWait = { uid: u.id, key, ms: MASTER_WAIT };
+      later(g, () => {
+        const cc = g.s.combat;
+        if (cc?.masterWait?.key !== key || cc.active !== u.id) return;
+        g.log(`🎭 Il Master esita: ${u.name} agisce d'istinto.`, 'master');
+        enemyAct(g, u.id);
+      }, MASTER_WAIT);
+    } else later(g, () => enemyAct(g, u.id), ENEMY_DELAY);
+  } else g.changed();
 }
 
 function later(g, fn, ms) {
@@ -201,7 +219,15 @@ export function heroAction(g, player, a) {
   if (u.acted) throw 'Azione già eseguita, attendi il turno successivo';
   const hero = g.s.heroes.find((h) => h.id === u.heroId);
   if (!g.canControl(player, hero)) throw 'Non controlli questo eroe';
-  const done = () => { u.acted = true; c.lastHero = u.id; g.changed(); later(g, () => nextTurn(g), 950); };
+  const done = () => {
+    u.acted = true; c.lastHero = u.id; g.changed();
+    // finito il turno di un eroe, il Master può spendere un'azione leggendaria del boss (o lasciar correre)
+    if (c.legendLeft > 0 && masterCommands(g) && alive(c, 'enemy').some((x) => x.boss) && alive(c, 'hero').length) {
+      const key = `${c.round}:${c.turn}`;
+      c.legendWait = { key, ms: MASTER.legendMs };
+      later(g, () => { const cc = g.s.combat; if (cc?.legendWait?.key === key) { cc.legendWait = null; nextTurn(g); } }, MASTER.legendMs);
+    } else later(g, () => nextTurn(g), 950);
+  };
 
   switch (a.kind) {
     case 'attack': {
@@ -519,10 +545,109 @@ function checkBossPhase(g) {
   }
 }
 
+// ---------------- Nemici guidati dal Master ----------------
+function masterCommands(g) {
+  const s = g.s, m = s.master;
+  return !!(m?.pid && g.players[m.pid]?.connected && !s.combat?.masterAuto);
+}
+// abilità che il nemico può usare adesso (stesse regole dell'IA)
+export function enemySkills(c, u) {
+  if (u.statuses.silence) return ['attacco'];
+  const allies = alive(c, 'enemy');
+  return ['attacco', ...u.skills.filter((s) => s !== 'attacco' && (s !== 'evoca' || (u.evokeCd <= 0 && allies.length < 4)))];
+}
+export function masterEnemyAction(g, a) {
+  const c = g.s.combat;
+  if (!c || c.phase !== 'fight') throw 'Nessuna battaglia in corso';
+  if (a.kind === 'legendary') return legendaryAction(g, a);
+  if (a.kind === 'auto_toggle') {
+    c.masterAuto = !c.masterAuto;
+    g.log(c.masterAuto ? '🎭 Il Master lascia che i nemici agiscano d\'istinto.' : '🎭 Il Master riprende il comando dei nemici.', 'master');
+    if (c.masterAuto && c.masterWait) enemyAct(g, c.masterWait.uid);
+    return;
+  }
+  const u = unitById(c, c.active);
+  if (!u || u.side !== 'enemy' || !u.alive || c.masterWait?.uid !== u.id) throw 'Non è il turno di un nemico';
+  if (a.kind === 'auto') return enemyAct(g, u.id);
+  // morale: un nemico comune ferito (sotto metà PV) può fuggire o arrendersi
+  if (a.kind === 'flee' || a.kind === 'surrender') {
+    if (u.boss) throw 'Un boss non si arrende';
+    if (u.hp >= u.maxHp * 0.5) throw 'Fugge o si arrende solo un nemico sotto metà PV';
+    c.masterWait = null;
+    u.alive = false; u.fled = true; u.acted = true; u.statuses = {};
+    c.last = { seq: ++c.seq, actor: u.id, name: a.kind === 'flee' ? 'Fugge!' : 'Si arrende!', skip: true, results: [{ id: u.id, fled: true }] };
+    if (a.kind === 'surrender') {
+      reveal(g.s.map, g.s.party.q, g.s.party.r, 4);
+      g.log(`🏳 ${u.name} si arrende e, per aver salva la vita, rivela i sentieri vicini.`, 'good');
+    } else g.log(`💨 ${u.name} fugge nella bruma!`, 'combat');
+    g.changed();
+    later(g, () => nextTurn(g), 950);
+    return;
+  }
+  const skId = a.skill || 'attacco';
+  if (!enemySkills(c, u).includes(skId)) throw 'Abilità non disponibile adesso';
+  const sk = { id: skId, ...SKILLS[skId] };
+  const heroes = alive(c, 'hero'), allies = alive(c, 'enemy');
+  let targets;
+  if (sk.target === 'enemies') targets = heroes;
+  else if (sk.target === 'allies') targets = allies;
+  else if (sk.target === 'self') targets = [u];
+  else if (sk.target === 'ally') {
+    const t = unitById(c, a.target);
+    if (!t || t.side !== 'enemy' || !t.alive) throw 'Scegli un alleato del nemico';
+    targets = [t];
+  } else {
+    const t = unitById(c, a.target);
+    if (!t || t.side !== 'hero' || !t.alive) throw 'Scegli un eroe da colpire';
+    const taunt = heroes.filter((h) => h.statuses.taunt);
+    if (taunt.length && !taunt.includes(t)) throw `${taunt[0].name} ha provocato i nemici: devi colpire lui`;
+    if (sk.kind === 'phys' && !sk.reach && t.row === 1 && heroes.some((h) => h.row === 0)) throw 'La prima fila protegge questo eroe: colpiscilo con una magia';
+    targets = [t];
+  }
+  if (u.evokeCd > 0) u.evokeCd--;
+  if (sk.kind === 'mag' && sk.target === 'enemy' && u.boss) sk.power *= 1.1;
+  c.masterWait = null;
+  useSkill(g, u, sk, targets);
+  u.acted = true;
+  g.changed();
+  later(g, () => nextTurn(g), 950);
+}
+
+function legendaryAction(g, a) {
+  const c = g.s.combat;
+  if (!c.legendWait) throw 'Non è il momento di un\'azione leggendaria';
+  if (a.act === 'pass') { c.legendWait = null; g.changed(); later(g, () => nextTurn(g), 300); return; }
+  const def = LEGENDARY[a.act];
+  if (!def) throw 'Azione sconosciuta';
+  if (c.legendLeft < def.cost) throw `Restano ${c.legendLeft} azioni leggendarie`;
+  const boss = alive(c, 'enemy').find((x) => x.boss);
+  if (!boss) throw 'Nessun boss in campo';
+  const heroes = alive(c, 'hero');
+  let sk, targets;
+  if (a.act === 'colpo') {
+    const t = unitById(c, a.target);
+    if (!t || t.side !== 'hero' || !t.alive) throw 'Scegli un eroe';
+    sk = { ...SKILLS.attacco, id: 'attacco', name: def.name };
+    targets = [t];
+  } else if (a.act === 'ruggito') {
+    sk = { id: 'ruggito', name: def.name, kind: 'buff', target: 'enemies', st: [['terror', 0.4, 2]] };
+    targets = heroes;
+  } else {
+    sk = { id: 'rigenera', name: def.name, kind: 'heal', target: 'self', power: 0.5 };
+    targets = [boss];
+  }
+  c.legendLeft -= def.cost;
+  c.legendWait = null;
+  useSkill(g, boss, sk, targets);
+  g.changed();
+  later(g, () => nextTurn(g), 950);
+}
+
 // ---------------- IA nemica ----------------
 function enemyAct(g, uid) {
   const c = g.s.combat;
   if (!c || c.phase !== 'fight') return;
+  c.masterWait = null;
   const u = unitById(c, uid);
   if (!u || !u.alive || c.active !== uid) return nextTurn(g);
   const rng = g.rng;

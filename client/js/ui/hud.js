@@ -4,6 +4,7 @@ import { ACTS, MYTHIC, BIOMES, FACTIONS, LORE } from '/shared/data/mythic.js';
 import { heroDerived, JOURNEY, hkey, STATUSES } from '/shared/rules.js';
 import { heroPortrait } from '../render/rig.js';
 import { d6Html } from '../render/dice.js';
+import { renderMasterTurnBar } from './master.js';
 import { esc, bar, nl2p } from './util.js';
 
 const POI_NAMES = { town: 'Città', merchant: 'Mercante', camp: 'Accampamento', beacon: 'Faro', crystal: 'Cristallo Spento', shrine: 'Santuario', den: 'Covo', event: 'Evento', story: 'Storia ★', boss: 'Boss' };
@@ -74,7 +75,7 @@ function cardHtml(h, hp, mhp, mp, mmp, owner, mine, pend, active, alive, u, away
   return `<div class="hcard ${active ? 'active' : ''} ${alive ? '' : 'dead'} ${mine ? 'mine' : ''} ${low ? 'low' : ''} ${away ? 'away' : ''}" data-act="sheet" data-hero="${h.id}" style="--pc:${owner?.color || '#888'}" title="${esc(h.name)} — apri la scheda">
     <div class="hc-face"><img class="portrait" src="${heroPortrait(h, 2)}" alt="">${pend ? `<span class="lvup" title="Scelte di livello in sospeso">▲${pend}</span>` : ''}</div>
     <div class="hc-body">
-      <div class="hc-name">${esc(h.name)} <small>Lv ${h.level}</small></div>
+      <div class="hc-name">${esc(h.name)} <small>Lv ${h.level}</small>${h.inspired ? ' <span class="insp-badge" title="Ispirazione: vantaggio sulla prossima prova">✨</span>' : ''}</div>
       <div class="hc-cls">${CLASSES[h.cls].icon} ${CLASSES[h.cls].name}${u ? ` · ${u.row ? 'Retro' : 'Fronte'}` : ''}${u?.charge ? ` · <b class="chg">${'◆'.repeat(u.charge)}</b>` : ''}</div>
       <div class="hc-bars"><label>PV</label>${bar(hp, mhp, 'hp')}<label>PM</label>${bar(mp, mmp, 'mp')}</div>
       ${st ? `<div class="hc-st">${st}</div>` : ''}
@@ -94,6 +95,7 @@ export function renderLogList(app) {
 export function renderTravel(app) {
   const s = app.state, t = s.travel;
   if (!t?.order) return '';
+  if (t.stage === 'master' || t.stage === 'dawn') return renderMasterTurnBar(app);
   const hero = (id) => s.heroes.find((h) => h.id === id);
   const h = hero(t.order[t.cur]);
   if (!h) return '';

@@ -17,9 +17,10 @@ function voteBar(app, idx) {
 function voteFooter(app) {
   const v = app.state.vote;
   if (!v) return '';
-  const conn = app.players.filter((p) => p.connected);
+  // il Master non vota: decide il gruppo
+  const conn = app.players.filter((p) => p.connected && p.id !== app.state.master?.pid);
   const n = Object.keys(v.votes).length;
-  return `<div class="vote-foot"><span>Voti: ${n}/${conn.length}${conn.length > 1 ? ' — si decide a maggioranza, l\'host spareggia' : ''}</span>${app.me?.isHost && conn.length > 1 ? '<button data-act="force_vote">Decidi ora</button>' : ''}</div>`;
+  return `<div class="vote-foot"><span>${app.state.master?.pid === app.me?.playerId ? '🎭 Il gruppo sta scegliendo · ' : ''}Voti: ${n}/${conn.length}${conn.length > 1 ? ' — si decide a maggioranza, l\'host spareggia' : ''}</span>${app.me?.isHost && conn.length > 1 ? '<button data-act="force_vote">Decidi ora</button>' : ''}</div>`;
 }
 
 export function renderEvent(app) {
@@ -34,22 +35,24 @@ export function renderEvent(app) {
         const best = Math.max(...s.heroes.filter((h) => h.alive).map((h) => successChance(checkBonus(h, o.check.stat, s), o.check.dc)));
         chk = `<span class="chk">Prova di ${STAT_NAMES[o.check.stat]} · CD ${o.check.dc} · fino al ${Math.round(best * 100)}%</span>`;
       }
-      return `<button class="opt ${myVote === i ? 'voted' : ''}" ${o.locked ? 'disabled' : ''} data-act="vote" data-idx="${i}">
+      return `<button class="opt ${myVote === i ? 'voted' : ''}" ${o.locked || s.master?.pid === app.me?.playerId ? 'disabled' : ''} data-act="vote" data-idx="${i}">
         <span class="ot">${esc(o.text)}</span>${chk}${o.locked ? `<span class="lock">🔒 ${esc(o.locked)}</span>` : ''}${voteBar(app, i)}</button>`;
     }).join('')}</div>${voteFooter(app)}`;
   } else if (e.stage === 'roll') {
     const opt = e.opts[e.chosen];
     body = `<div class="chosen">«${esc(opt.text)}»</div>
       <div class="check-head">Prova di <b>${STAT_NAMES[e.check.stat]}</b> — Classe Difficoltà <b>${e.check.dc}</b></div>
-      <p class="muted">Chi tenta la prova? Ogni giocatore può tirare con i propri eroi.</p>
-      <div class="rollers">${s.heroes.filter((h) => h.alive).map((h) => {
+      ${e.adv || e.insp ? `<div class="adv-tag ${e.adv < 0 && !e.insp ? 'dis' : ''}">${e.adv > 0 ? '🎭 Vantaggio dal Master' : e.adv < 0 ? '🎭 Svantaggio dal Master' : ''}${e.insp ? `${e.adv ? ' · ' : ''}✨ Ispirazione di ${esc(s.heroes.find((h) => h.id === e.insp)?.name || '')}` : ''}</div>` : ''}
+      ${s.master?.pid === app.me?.playerId ? `<div class="adv-pick">🎭 Dado: ${[[1, 'Vantaggio'], [0, 'Normale'], [-1, 'Svantaggio']].map(([v, n]) => `<button class="chip ${(e.adv || 0) === v ? 'sel' : ''}" data-act="madv" data-mode="${v}">${n}</button>`).join('')}</div>` : ''}
+      <p class="muted">Chi tenta la prova? ${e.present?.length === 1 ? 'La prova tocca all\'eroe chiamato.' : 'Ogni giocatore può tirare con i propri eroi.'}</p>
+      <div class="rollers">${s.heroes.filter((h) => h.alive && (!e.present || e.present.includes(h.id))).map((h) => {
         const b = checkBonus(h, e.check.stat, s);
         const ch = successChance(b, e.check.dc);
         const can = app.canControl(h);
         const owner = app.players.find((p) => p.id === h.owner);
         return `<button class="roller" ${can ? '' : 'disabled'} data-act="roll_check" data-hero="${h.id}">
           <img src="${heroPortrait(h, 2)}" alt=""><b>${esc(h.name)}</b><span>${b >= 0 ? '+' : ''}${b}</span><span class="pct" style="--p:${ch * 100}%">${Math.round(ch * 100)}%</span>
-          <small>${can ? '🎲 Tira' : esc(owner?.name || '')}</small></button>`;
+          <small>${can ? '🎲 Tira' : esc(owner?.name || '')}</small></button>${can && h.inspired && !e.insp ? `<button class="chip insp" data-act="use_insp" data-hero="${h.id}" title="Spendi l'Ispirazione: vantaggio su questo tiro">✨ Usa l'Ispirazione</button>` : ''}`;
       }).join('')}</div>`;
   } else if (e.stage === 'rolled') {
     const r = e.roll;
@@ -69,6 +72,7 @@ export function renderEvent(app) {
     <div class="ev-art" style="background-image:url(${eventArt(e.art)})"><h2>${esc(e.title)}</h2>${e.story ? '<span class="story-tag">★ Storia</span>' : ''}</div>
     <div class="ev-text">${nl2p(e.text)}</div>
     ${body}
+    ${s.master && s.master.pid !== app.me?.playerId && !e.story && e.stage !== 'result' ? '<div class="xcard-row"><button class="ghost small" data-act="x_card" title="Strumento di sicurezza: salta questa scena, senza bisogno di spiegazioni">✋ Carta X</button></div>' : ''}
   </div>`;
 }
 

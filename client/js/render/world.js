@@ -1,6 +1,6 @@
 // Diorama esagonale HD-2D della mappa di viaggio
 import { THREE, texFromCanvas } from './engine.js';
-import { Rig, heroDef } from './rig.js';
+import { Rig, heroDef, heroPortrait } from './rig.js';
 import { tileTexture, sideTexture, mix, poiIcon, glowTexture } from './pixel.js';
 import { BIOMES, ACTS } from '/shared/data/mythic.js';
 import { prop, animateProp } from './props.js';
@@ -13,6 +13,7 @@ const PX = 0.046; // dimensione di un pixel in unità mondo
 // Gli oggetti (alberi, case, rocce) crescono di DS: una casa è circa il doppio di un eroe.
 export const S = 5;
 const DS = 3;
+const WALK_SPEED = 1.6 * S; // unità mondo al secondo: circa una casella al secondo
 export const tileTop = (t) => (t.rev ? 0.08 + t.h * 0.5 : 0.06 + t.h * 0.42) * S;
 export const hexPos = (q, r) => new THREE.Vector3(SQ3 * (q + r / 2) * S, 0, 1.5 * r * S);
 // Visuale isometrica: camera ortografica ruotata di 45° attorno alla verticale e inclinata di ~35°
@@ -33,6 +34,49 @@ setYaw(YAW);
 // raggio di ingombro alla base (unità mondo, scala 1) dei modelli 3D di props.js
 const FOOT = { pine: 0.72, oak: 0.8, deadtree: 0.45, bush: 0.5, rock: 0.55, peak: 1.5, reed: 0.35, pillar: 0.34, flower: 0.18 };
 const DETAIL = { prato: 'grass', bosco: 'grass', colline: 'grass', palude: 'water', acqua: 'water', monti: 'stone', rovine: 'stone', cenere: 'stone', bosco_morto: 'stone' };
+
+// Segnalino a goccia sopra la testa di un eroe: ritratto in un cerchio, bordo oro se è di turno, grigio se è KO.
+// Si vede attraverso gli oggetti e mantiene la stessa misura sullo schermo a ogni zoom.
+const MARK_W = 128, MARK_H = 168;
+const MARK_COL = { base: '#e8dcc0', act: '#ffc94a', ko: '#6a6470' };
+function heroMarker(hero) {
+  const c = document.createElement('canvas'); c.width = MARK_W; c.height = MARK_H;
+  const tex = texFromCanvas(c);
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true, fog: false }));
+  sp.center.set(0.5, 0); // la punta della goccia indica l'eroe
+  sp.renderOrder = 20;
+  const img = new Image();
+  let style = 'base';
+  const draw = () => {
+    const x = c.getContext('2d'), R = 52, cx = MARK_W / 2, cy = 58;
+    x.clearRect(0, 0, MARK_W, MARK_H);
+    const col = MARK_COL[style];
+    // goccia: cerchio con la punta verso il basso
+    x.beginPath();
+    x.arc(cx, cy, R + 8, Math.PI * 0.78, Math.PI * 0.22);
+    x.lineTo(cx, MARK_H - 4);
+    x.closePath();
+    x.fillStyle = col; x.fill();
+    x.lineWidth = 4; x.strokeStyle = '#1a1220'; x.stroke();
+    x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2);
+    x.fillStyle = style === 'ko' ? '#2a2630' : '#2a2038'; x.fill();
+    if (img.complete && img.naturalWidth) {
+      x.save(); x.clip();
+      if (style === 'ko') x.filter = 'grayscale(1) brightness(.6)';
+      x.imageSmoothingEnabled = false;
+      x.drawImage(img, cx - R, cy - R, R * 2, R * 2);
+      x.restore();
+    }
+    tex.needsUpdate = true;
+  };
+  img.onload = draw;
+  img.src = heroPortrait(hero, 3);
+  draw();
+  sp.setStyle = (s) => { if (s !== style) { style = s; draw(); } };
+  sp.dispose = () => { tex.dispose(); sp.material.dispose(); };
+  return sp;
+}
 
 export class WorldView {
   constructor(engine) {
@@ -190,6 +234,7 @@ export class WorldView {
     this.mapId = `${state.seed}:${state.act}`;
     this.mapV = map.v;
     this.follow = true;
+    this.snapParty = true; // mappa nuova: gli eroi compaiono al loro posto senza attraversarla
   }
 
   topMat(t, corrupted, revealed) {
@@ -235,7 +280,7 @@ export class WorldView {
     mesh.userData.tile = t;
     group.add(mesh);
     this.tileMeshes.push(mesh);
-    const entry = { group, mesh, t, decor: new THREE.Group(), poiGroup: new THREE.Group(), icon: null, rev: null, cor: null, poiState: null };
+    const entry = { group, mesh, t, b: t.b, decor: new THREE.Group(), poiGroup: new THREE.Group(), icon: null, rev: null, cor: null, poiState: null };
     group.add(entry.decor); group.add(entry.poiGroup);
     // decorazioni del bioma
     const bd = BIOMES[t.b];
@@ -316,7 +361,17 @@ export class WorldView {
     if (entry.light) this.lightSources.push({ entry, ...entry.light });
   }
 
+  // il Master può cambiare il bioma di una casella: si ricostruisce con terreno e decorazioni nuove
+  rebuildTile(entry, t, state) {
+    this.scene.remove(entry.group);
+    this.tileMeshes = this.tileMeshes.filter((m) => m !== entry.mesh);
+    this.lightSources = this.lightSources.filter((l) => l.entry !== entry);
+    for (const c of entry.poiGroup.children) this.animated.delete(c);
+    this.buildTile(t, state);
+  }
+
   updateTile(entry, t, state) {
+    if (entry.b !== t.b) return this.rebuildTile(entry, t, state);
     const top = tileTop(t);
     entry.mesh.scale.y = top + 0.6 * S;
     entry.mesh.position.y = -0.6 * S;
@@ -367,7 +422,10 @@ export class WorldView {
         // marionetta in pixel art: braccia, gambe e arma si muovono separatamente
         const rig = new Rig(heroDef(h));
         const sp = rig.group;
-        sp.mesh = rig.mesh; sp.blob = rig.blob; sp.dispose = () => rig.dispose(); sp.rig = rig;
+        const marker = heroMarker(h);
+        this.scene.add(marker);
+        sp.mesh = rig.mesh; sp.blob = rig.blob; sp.rig = rig; sp.marker = marker;
+        sp.dispose = () => { rig.dispose(); this.scene.remove(marker); marker.dispose(); };
         sp.userData = { id: h.id, phase: i * 0.7, facing: 1 };
         this.scene.add(sp);
         return sp;
@@ -387,11 +445,27 @@ export class WorldView {
       const [ox, oz] = group.length > 1 ? OFF[group.indexOf(h.id)] || [0, 0] : [0, 0];
       const p = hexPos(pos.q, pos.r);
       p.x += ox; p.z += oz; p.y = tileTop(tile);
-      if (!sp.userData.cur) sp.userData.cur = p.clone();
-      sp.userData.goal = p;
+      const u = sp.userData;
+      if (!u.cur || this.snapParty) { u.cur = p.clone(); u.queue = []; u.from = null; u.tileK = k; }
+      else if (k !== u.tileK) {
+        // cammina casella per casella lungo il percorso, passando dal centro di ognuna
+        const steps = walkPath(state.map, u.tileK, k);
+        if (!steps) { u.cur.copy(p); u.queue = []; u.from = null; } // spostamento lontano (rinascita, nuovo atto): appare lì
+        else {
+          for (const sk of steps.slice(0, -1)) { const st = state.map.tiles[sk]; const c = hexPos(st.q, st.r); c.y = tileTop(st); u.queue.push(c); }
+          u.queue.push(p.clone());
+        }
+        u.tileK = k;
+      } else if (!u.goal || u.goal.distanceTo(p) > 0.01) {
+        // stessa casella, posto diverso (un compagno è arrivato o se n'è andato): pochi passi di lato
+        if (u.queue.length) u.queue[u.queue.length - 1] = p.clone(); else u.queue.push(p.clone());
+      }
+      u.goal = p;
       sp.userData.alive = h.alive;
       sp.userData.active = h.id === activeId;
+      sp.userData.slot = group.length > 1 ? group.indexOf(h.id) - (group.length - 1) / 2 : 0; // segnalini affiancati
     }
+    this.snapParty = false;
     const act = this.partySprites.find((sp) => sp.userData.active) || this.partySprites.find((sp) => sp.userData.alive);
     const focus = act ? act.userData.goal : hexPos(state.party.q, state.party.r);
     if (!this.partyPos) { this.partyPos = focus.clone(); this.camTarget.copy(focus); this.target.copy(focus); }
@@ -498,6 +572,75 @@ export class WorldView {
   }
   focusTile(q, r) { const p = hexPos(q, r); this.camTarget.set(p.x, 0, p.z); this.follow = false; }
 
+  // Passo dell'eroe lungo la coda di tappe: velocità costante con partenza e arrivo dolci,
+  // un saltello al bordo della casella quando cambia la quota, polvere all'atterraggio. Ritorna true se cammina.
+  walk(sp, u, dt) {
+    const q = u.queue;
+    if (!q?.length) { u.walked = 0; return false; }
+    if (!u.from) {
+      u.from = u.cur.clone(); u.segT = 0;
+      u.segLen = Math.max(0.01, Math.hypot(q[0].x - u.from.x, q[0].z - u.from.z));
+      u.walked ||= 0;
+    }
+    const next = q[0];
+    // strada che resta da fare (sul terreno), per rallentare in arrivo
+    let rest = u.segLen * (1 - u.segT);
+    for (let i = 1; i < q.length; i++) rest += Math.hypot(q[i].x - q[i - 1].x, q[i].z - q[i - 1].z);
+    const ramp = 0.45 * S;
+    const ease = Math.min(1, 0.3 + Math.min(u.walked, rest) / ramp);
+    const speed = WALK_SPEED * (1 + Math.min(0.6, (q.length - 1) * 0.12)) * ease; // percorsi lunghi un po' più svelti
+    const step = speed * dt;
+    u.walked += step;
+    u.segT = Math.min(1, u.segT + step / u.segLen);
+    const k = u.segT, f = u.from;
+    // verso sullo schermo: lo sprite è disegnato rivolto a sinistra, verso destra si specchia
+    const dir = (next.x - f.x) * RIGHT.x + (next.z - f.z) * RIGHT.z;
+    if (Math.abs(dir) > 0.05) u.facing = dir > 0 ? -1 : 1;
+    u.cur.x = f.x + (next.x - f.x) * k;
+    u.cur.z = f.z + (next.z - f.z) * k;
+    const dy = next.y - f.y;
+    if (Math.abs(dy) < 0.05) u.cur.y = f.y + dy * k;
+    else {
+      // salita o discesa tra due caselle: un saltello a metà strada, più alto se si sale
+      const w = Math.min(1, Math.max(0, (k - 0.4) / 0.2));
+      const sm = w * w * (3 - 2 * w);
+      u.cur.y = f.y + dy * sm + Math.sin(w * Math.PI) * (0.35 + Math.max(0, dy) * 0.35);
+      if (w >= 1 && !u.landed) { u.landed = true; u.squash = 1; this.puff(u.cur); }
+    }
+    if (u.segT >= 1) {
+      u.cur.copy(next); q.shift(); u.from = null; u.landed = false;
+      if (!q.length) { u.walked = 0; u.squash = Math.max(u.squash || 0, 0.5); }
+    }
+    return true;
+  }
+
+  // sbuffo di polvere a terra (sprite che si allargano e svaniscono)
+  puff(pos) {
+    this._puffTex ||= texFromCanvas(glowTexture('#d8c8a8'));
+    for (let i = 0; i < 5; i++) {
+      const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: this._puffTex, color: '#cbb894', transparent: true, opacity: 0.55, depthWrite: false }));
+      const a = (i / 5) * Math.PI * 2 + Math.random() * 0.6;
+      m.position.set(pos.x + Math.cos(a) * 0.15, pos.y + 0.08, pos.z + Math.sin(a) * 0.15);
+      m.scale.setScalar(0.35);
+      m.userData = { vx: Math.cos(a) * 0.9, vz: Math.sin(a) * 0.9, life: 0 };
+      this.scene.add(m);
+      (this.puffs ||= []).push(m);
+    }
+  }
+  updatePuffs(dt) {
+    if (!this.puffs?.length) return;
+    for (const m of this.puffs) {
+      const d = m.userData;
+      d.life += dt;
+      m.position.x += d.vx * dt; m.position.z += d.vz * dt; m.position.y += dt * 0.3;
+      d.vx *= 0.92; d.vz *= 0.92;
+      m.scale.setScalar(0.35 + d.life * 1.4);
+      m.material.opacity = Math.max(0, 0.55 * (1 - d.life / 0.6));
+    }
+    for (const m of this.puffs.filter((x) => x.userData.life >= 0.6)) { this.scene.remove(m); m.material.dispose(); }
+    this.puffs = this.puffs.filter((x) => x.userData.life < 0.6);
+  }
+
   update(dt, t) {
     // rotazione morbida verso l'angolo scelto; durante la rotazione gli sprite si riorientano verso la camera
     const dy = this.yawGoal - this.yaw;
@@ -507,28 +650,41 @@ export class WorldView {
       this.rotating = true;
     } else if (this.rotating) { this.rotating = false; this.onRotate?.(); }
     for (const o of this.animated) animateProp(o, t);
+    this.updatePuffs(dt);
     // party
     if (this.partyGoal && this.partyPos) {
       for (const sp of this.partySprites) {
         const u = sp.userData;
-        // verso del movimento sullo schermo: lo sprite è disegnato rivolto a sinistra, verso destra si specchia
-        const dx = new THREE.Vector3().subVectors(u.goal, u.cur).dot(RIGHT);
-        const moving = u.cur.distanceTo(u.goal) > 0.15;
-        if (Math.abs(dx) > 0.03) u.facing = dx > 0 ? -1 : 1;
-        u.cur.lerp(u.goal, Math.min(1, dt * 2.2));
+        const moving = this.walk(sp, u, dt);
         sp.position.copy(u.cur);
         sp.rotation.y = YAW;
         sp.rig.setAnim(!u.alive ? 'ko' : moving ? 'walk' : 'idle');
         sp.rig.update(dt);
-        // respiro e peso da fermi, passo saltellante e inclinazione in avanti mentre camminano
-        const big = u.active ? 1.06 : 1;
-        sp.mesh.scale.set(u.facing * big, big, 1);
+        // atterrando dopo un salto di quota il corpo si schiaccia un attimo e torna su
+        u.squash = Math.max(0, (u.squash || 0) - dt * 5);
+        const big = u.active ? 1.06 : 1, sq = Math.sin(u.squash * Math.PI) * u.squash;
+        sp.mesh.scale.set(u.facing * big * (1 + sq * 0.18), big * (1 - sq * 0.22), 1);
         if (u.active) {
           this.activeRing.visible = true;
           this.activeRing.position.set(u.cur.x, u.cur.y + 0.04, u.cur.z);
           this.activeRing.scale.setScalar(1 + Math.sin(t * 4) * 0.06);
           this.partyPos.copy(u.cur);
         }
+      }
+      // segnalini: altezza fissa sullo schermo (~5% della finestra), più discreti quando lo zoom è ravvicinato
+      const vh = this.viewH();
+      const fade = Math.max(0.35, Math.min(1, (this.dist - 10) / 30));
+      for (const sp of this.partySprites) {
+        const u = sp.userData, m = sp.marker;
+        if (!m) continue;
+        m.setStyle(!u.alive ? 'ko' : u.active ? 'act' : 'base');
+        const base = vh * 0.1, hgt = base * (u.active ? 1.2 : 1);
+        m.scale.set(hgt * MARK_W / MARK_H, hgt, 1);
+        const bob = u.active ? Math.sin(t * 3) * hgt * 0.08 : 0;
+        // più eroi nella stessa casella: i segnalini si affiancano sullo schermo invece di sovrapporsi
+        const off = (u.slot || 0) * base * (MARK_W / MARK_H) * 1.1;
+        m.position.set(u.cur.x + RIGHT.x * off, u.cur.y + (sp.rig?.h || 1.2) + 0.2 + Math.abs(bob), u.cur.z + RIGHT.z * off);
+        m.material.opacity = u.active ? Math.max(fade, 0.6) : fade;
       }
       if (!this.partySprites.some((sp) => sp.userData.active)) { this.activeRing.visible = false; this.partyPos.lerp(this.partyGoal, Math.min(1, dt * 2.2)); }
       if (this.follow) {
@@ -599,6 +755,29 @@ export class WorldView {
     this.flies.position.set(this.target.x, 0, this.target.z);
     this.flies.material.opacity = 0.5 + Math.sin(t * 3) * 0.3;
   }
+}
+
+// Percorso a piedi tra due caselle (chiavi hkey) per l'animazione: lista di chiavi dalla prima tappa all'arrivo.
+// null se troppo lontano o irraggiungibile (allora l'eroe compare direttamente all'arrivo).
+function walkPath(map, fromK, toK, max = 14) {
+  if (!map.tiles[fromK] || !map.tiles[toK]) return null;
+  const prev = { [fromK]: null }, dist = { [fromK]: 0 };
+  const q = [fromK];
+  while (q.length) {
+    const k = q.shift();
+    if (k === toK) break;
+    if (dist[k] >= max) continue;
+    const t = map.tiles[k];
+    for (const n of neighbors(t.q, t.r)) {
+      const nk = hkey(n.q, n.r), tl = map.tiles[nk];
+      if (!tl || nk in prev || (BIOMES[tl.b].blocked && nk !== toK)) continue;
+      prev[nk] = k; dist[nk] = dist[k] + 1; q.push(nk);
+    }
+  }
+  if (!(toK in prev)) return null;
+  const out = [];
+  for (let k = toK; k !== fromK; k = prev[k]) out.unshift(k);
+  return out;
 }
 
 // BFS lato client per mostrare le caselle raggiungibili

@@ -3,6 +3,7 @@ import { SKILLS, CLASSES, WEAPON_MOVES } from '/shared/data/classes.js';
 import { ITEMS } from '/shared/data/items.js';
 import { MYTHIC } from '/shared/data/mythic.js';
 import { ELEMENTS } from '/shared/rules.js';
+import { LEGENDARY } from '/shared/data/master.js';
 import { heroPortrait, enemyPortrait } from '../render/rig.js';
 import { esc } from './util.js';
 
@@ -44,8 +45,18 @@ export function renderCombat(app) {
   }
   const actor = unit(c.active);
   if (!actor) return order;
+  // azione leggendaria del boss: finestra dopo il turno di un eroe
+  if (c.legendWait) {
+    if (s.master?.pid === app.me?.playerId) return `${order}${bossLine}${renderLegendary(app)}`;
+    return `${order}${bossLine}<div class="cmd waiting">🎭 Il boss prepara un'azione leggendaria...</div>`;
+  }
   if (actor.acted) return `${order}${bossLine}<div class="cmd waiting">...</div>`;
-  if (actor.side === 'enemy') return `${order}${bossLine}<div class="cmd waiting"><b>${esc(actor.name)}</b> sta agendo...</div>`;
+  if (actor.side === 'enemy') {
+    // modalità Master: il nemico aspetta i suoi ordini
+    if (c.masterWait?.uid === actor.id && s.master?.pid === app.me?.playerId) return `${order}${bossLine}${renderEnemyCommand(app, actor)}`;
+    if (c.masterWait?.uid === actor.id) return `${order}${bossLine}<div class="cmd waiting">🎭 Il Master sceglie la mossa di <b>${esc(actor.name)}</b>...</div>`;
+    return `${order}${bossLine}<div class="cmd waiting"><b>${esc(actor.name)}</b> sta agendo...</div>`;
+  }
   const hero = s.heroes.find((h) => h.id === actor.heroId);
   if (!app.canControl(hero)) {
     const owner = app.players.find((p) => p.id === hero.owner);
@@ -87,4 +98,72 @@ export function renderCombat(app) {
       </div>`;
   }
   return `${order}${bossLine}<div class="cmd">${inner}</div>`;
+}
+
+// ---------------- Comandi del Master per il nemico di turno ----------------
+const TARGET_LABEL = { enemy: 'un eroe', enemies: 'tutti gli eroi', ally: 'un alleato', allies: 'tutti gli alleati', self: 'se stesso' };
+// stesse regole del server (enemySkills): con Silenzio solo l'attacco, l'evocazione ha una ricarica
+export function enemySkillsFor(c, u) {
+  if (u.statuses.silence) return ['attacco'];
+  const allies = c.units.filter((x) => x.side === 'enemy' && x.alive);
+  return ['attacco', ...u.skills.filter((id) => id !== 'attacco' && (id !== 'evoca' || (u.evokeCd <= 0 && allies.length < 4)))];
+}
+// bersagli validi per il Master: eroi vivi (la prima fila protegge dal corpo a corpo, la provocazione obbliga) o alleati del nemico
+export function enemyTargets(c, u, skId) {
+  const sk = SKILLS[skId];
+  const heroes = c.units.filter((x) => x.side === 'hero' && x.alive);
+  if (sk.target === 'ally') return c.units.filter((x) => x.side === 'enemy' && x.alive).map((x) => x.id);
+  if (sk.target !== 'enemy') return null;
+  const taunt = heroes.filter((h) => h.statuses.taunt);
+  if (taunt.length) return taunt.map((h) => h.id);
+  const melee = sk.kind === 'phys' && !sk.reach;
+  const front = heroes.some((h) => h.row === 0);
+  return heroes.filter((h) => !(melee && h.row === 1 && front)).map((h) => h.id);
+}
+function renderEnemyCommand(app, u) {
+  const s = app.state, c = s.combat;
+  const unit = (id) => c.units.find((x) => x.id === id);
+  const portrait = (x) => (x.side === 'hero' ? heroPortrait(s.heroes.find((h) => h.id === x.heroId), 1) : enemyPortrait(x.enemyId));
+  const pend = app.ui.mEnemy?.uid === u.id ? app.ui.mEnemy : null;
+  const head = `<div class="cmd-title"><img src="${enemyPortrait(u.enemyId)}" alt=""> 🎭 ${esc(u.name)} <small>PV ${u.hp}/${u.maxHp} · Guardia ${u.guard}/${u.maxGuard}</small>
+    <span class="mw-timer" data-key="${esc(c.masterWait.key)}" title="Se non scegli, il nemico agisce d'istinto"></span></div>
+    <div class="m-screen" title="Schermo del Master: solo tu vedi queste informazioni">📜 Att ${u.atk} · Mag ${u.mag} · Dif ${u.def}/${u.mdef} · Vel ${u.spd}${u.weak?.length ? ` · debole a ${u.weak.map((w) => ELEMENTS[w]?.icon || w).join(' ')}` : ''}${u.resist?.length ? ` · resiste a ${u.resist.map((w) => ELEMENTS[w]?.icon || w).join(' ')}` : ''}</div>`;
+  const hurt = !u.boss && u.hp < u.maxHp * 0.5;
+  let inner;
+  if (pend) {
+    const sk = SKILLS[pend.skill];
+    const ids = enemyTargets(c, u, pend.skill) || [];
+    inner = `<div class="cmd-title">${esc(sk.name)} — chi colpisce?</div>
+      <div class="targets">${ids.map((id) => { const t = unit(id); return `<button data-act="etarget" data-id="${id}"><img src="${portrait(t)}" alt="">${esc(t.name)} <small>${t.hp}/${t.maxHp}</small></button>`; }).join('')}</div>
+      <p class="small muted">Puoi anche cliccare il bersaglio nella scena.</p>
+      <button class="ghost" data-act="eback">◂ Indietro</button>`;
+  } else {
+    const skills = enemySkillsFor(c, u);
+    const all = ['attacco', ...u.skills.filter((x) => x !== 'attacco')];
+    inner = `<div class="cmd-grid enemy-cmd">${all.map((id) => {
+      const k = SKILLS[id];
+      const ok = skills.includes(id);
+      const why = ok ? '' : u.statuses.silence ? 'Silenzio' : 'In ricarica';
+      return `<button data-act="eskill" data-skill="${id}" ${ok ? '' : 'disabled'} title="${esc(k.desc || '')}">${k.el ? `<span style="color:${ELEMENTS[k.el].color}">${ELEMENTS[k.el].icon}</span> ` : ''}${esc(k.name)}<small>${why || `su ${TARGET_LABEL[k.target] || '—'}${k.kind === 'phys' && !k.reach ? ' · mischia' : k.kind === 'mag' ? ' · magia' : ''}`}</small></button>`;
+    }).join('')}
+      <button class="ghost" data-act="eauto" title="Il nemico sceglie da solo, come l'IA">🎲 D'istinto<small>sceglie l'IA</small></button>
+      <button class="ghost" data-act="eautotoggle" title="Per il resto della battaglia i nemici agiscono da soli">⚙ Automatico<small>per questa battaglia</small></button>
+      <button class="ghost" data-act="emorale" data-kind="flee" ${hurt ? '' : 'disabled'} title="Morale: solo un nemico comune sotto metà PV">💨 Fugge<small>morale</small></button>
+      <button class="ghost" data-act="emorale" data-kind="surrender" ${hurt ? '' : 'disabled'} title="Si arrende e rivela i sentieri vicini">🏳 Si arrende<small>rivela i dintorni</small></button>
+    </div>`;
+  }
+  return `<div class="cmd master-cmd">${head}${inner}</div>`;
+}
+
+// azioni leggendarie del boss (Guida del Dungeon Master): 3 per round, tra un turno e l'altro degli eroi
+function renderLegendary(app) {
+  const s = app.state, c = s.combat;
+  const boss = c.units.find((x) => x.boss && x.alive);
+  const heroes = c.units.filter((x) => x.side === 'hero' && x.alive);
+  const pick = app.ui.mLegend === 'colpo';
+  const inner = pick
+    ? `<div class="cmd-title">${esc(LEGENDARY.colpo.name)} — chi colpisce?</div><div class="targets">${heroes.map((h) => `<button data-act="elegend" data-a="colpo" data-id="${h.id}"><img src="${heroPortrait(s.heroes.find((x) => x.id === h.heroId), 1)}" alt="">${esc(h.name)} <small>${h.hp}/${h.maxHp}</small></button>`).join('')}</div><button class="ghost" data-act="elegendback">◂ Indietro</button>`
+    : `<div class="cmd-grid enemy-cmd">${Object.entries(LEGENDARY).map(([k, d]) => `<button data-act="elegend" data-a="${k}" ${c.legendLeft >= d.cost ? '' : 'disabled'} title="${esc(d.desc)}">${esc(d.name)}<small>${'◆'.repeat(d.cost)} · ${esc(d.desc)}</small></button>`).join('')}
+      <button class="ghost" data-act="elegend" data-a="pass">Lascia correre<small>il turno prosegue</small></button></div>`;
+  return `<div class="cmd master-cmd"><div class="cmd-title"><img src="${enemyPortrait(boss.enemyId)}" alt=""> 👑 Azione leggendaria di ${esc(boss.name)} <small>restano ${c.legendLeft}/${3}</small><span class="mw-timer"></span></div>${inner}</div>`;
 }

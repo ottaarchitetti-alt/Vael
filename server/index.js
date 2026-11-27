@@ -36,7 +36,8 @@ const socketsByPlayer = new Map();
 
 function broadcast() {
   const players = Object.values(game.players).map(({ token, ...p }) => p);
-  io.to('game').emit('state', { players, game: game.view(), code: ROOM_CODE });
+  // ogni giocatore riceve la sua vista: la mano del Master la vede solo il Master
+  for (const [pid, sock] of socketsByPlayer) sock.emit('state', { players, game: game.view(pid), code: ROOM_CODE });
 }
 
 io.on('connection', (socket) => {

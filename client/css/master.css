@@ -1,0 +1,134 @@
+/* Modalità Master: mano di carte, ruolo nella lobby, avviso delle carte giocate.
+   Stesso tono cupo del resto: ferro, cenere e lanterne. */
+#masterui { position: fixed; left: 10px; top: 70px; width: 300px; z-index: 5; pointer-events: auto; }
+body[data-phase="lobby"] #masterui { display: none; }
+.mpanel { background: linear-gradient(rgba(24,18,30,.96), rgba(12,9,16,.96)); border: 1px solid var(--line); border-top: 2px solid #8a6a9a; border-radius: 7px; padding: 8px 10px 10px; box-shadow: 0 8px 28px rgba(0,0,0,.6); max-height: calc(100vh - 260px); overflow-y: auto; font-size: .86rem; }
+.mpanel.min { max-height: none; }
+.mpanel.mini { display: flex; gap: 8px; align-items: center; padding: 6px 10px; font-size: .82rem; color: #d8c8e0; }
+.mpanel.mini span { margin-left: auto; color: var(--muted); font-size: .76rem; }
+.mp-head { display: flex; align-items: center; gap: 8px; font-family: var(--title); color: #d8b8e8; letter-spacing: .04em; }
+.mp-head button { margin-left: 4px; padding: 0 7px; }
+.mp-trame { display: inline-flex; gap: 3px; margin-left: auto; }
+.mp-trame i { width: 9px; height: 9px; transform: rotate(45deg); border: 1px solid #6a5a7a; background: #150f1a; }
+.mp-trame i.on { background: #c89ae0; border-color: #e8c8ff; box-shadow: 0 0 6px rgba(200,150,230,.6); }
+.mp-sub { color: var(--muted); font-size: .74rem; margin: 3px 0 6px; }
+.mp-view { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.mp-view .chip { font-size: .74rem; padding: 2px 7px; }
+.mp-odds { display: flex; gap: 8px; align-items: center; font-size: .76rem; color: #cbbfa8; padding: 3px 6px; margin-bottom: 6px; background: rgba(0,0,0,.25); border-radius: 4px; }
+.mp-odds small { color: var(--muted); margin-right: auto; }
+.mp-hand { display: flex; flex-direction: column; gap: 5px; }
+.mcard { position: relative; padding: 6px 8px 6px 10px; border: 1px solid #3a3040; border-left: 3px solid var(--tc); border-radius: 5px; background: linear-gradient(90deg, color-mix(in srgb, var(--tc) 10%, #120e16), #0e0b12); cursor: pointer; transition: transform .12s, border-color .12s; }
+.mcard:hover { transform: translateX(3px); border-color: var(--tc); }
+.mcard.sel { border-color: var(--tc); box-shadow: 0 0 0 1px var(--tc), 0 0 14px color-mix(in srgb, var(--tc) 35%, transparent); }
+.mcard.off { opacity: .55; }
+.mc-head { display: flex; align-items: center; gap: 6px; }
+.mc-head b { color: #ecdcc0; font-size: .84rem; }
+.mc-ic { width: 18px; text-align: center; }
+.mc-cost { margin-left: auto; color: #c89ae0; font-size: .7rem; letter-spacing: 1px; }
+.mc-type { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--tc); opacity: .85; }
+.mc-desc { font-size: .76rem; color: #b8ab98; line-height: 1.25; margin-top: 2px; }
+.mc-why { font-size: .7rem; color: #ff9aa4; margin-top: 2px; }
+.mtarget { margin: -2px 0 4px 8px; padding: 7px 8px; border: 1px dashed #6a5a7a; border-radius: 5px; background: rgba(40,28,50,.35); }
+.mt-row { display: flex; gap: 6px; align-items: center; margin-bottom: 5px; flex-wrap: wrap; }
+.mt-row > span { color: var(--muted); font-size: .74rem; width: 46px; }
+.mt-row > div { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
+.mt-row .chip { font-size: .74rem; padding: 2px 7px; }
+.mt-row select { flex: 1; min-width: 0; }
+.mt-hint { font-size: .8rem; color: #d8c8b0; margin: 0 0 6px; }
+.mtarget .btnrow { display: flex; gap: 5px; flex-wrap: wrap; }
+.mp-tip { margin: 6px 0 0; }
+
+/* avviso a tutto il tavolo */
+#mastercue { position: fixed; top: 84px; left: 50%; transform: translate(-50%, -12px); min-width: 340px; max-width: 560px; padding: 10px 22px 12px; text-align: center; z-index: 45; pointer-events: none; opacity: 0; transition: opacity .4s, transform .4s;
+  background: linear-gradient(rgba(26,18,32,.97), rgba(12,8,16,.97)); border: 1px solid var(--tc); border-radius: 8px; box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 0 36px color-mix(in srgb, var(--tc) 30%, transparent), 0 12px 40px rgba(0,0,0,.7); }
+#mastercue.show { opacity: 1; transform: translate(-50%, 0); }
+.cue-k { font-size: .72rem; text-transform: uppercase; letter-spacing: .12em; color: #c8a8d8; }
+.cue-n { font-family: var(--title); font-size: 1.25rem; color: var(--tc); margin: 2px 0; }
+.cue-t { font-size: .88rem; color: #d8ccb8; }
+
+/* lobby */
+.tag.master { background: #3a2448; border-color: #8a6a9a; color: #e8c8ff; }
+.master-role p { margin: 4px 0 8px; }
+.master-desk ul.m-rules { margin: 6px 0 10px; padding-left: 18px; }
+.master-desk li { margin-bottom: 4px; }
+.le.master { color: #d8b0ec; }
+
+/* la voce del Master */
+.mp-voice { margin: 0 0 7px; }
+.mv-row { display: flex; gap: 4px; }
+.mv-row input { flex: 1; min-width: 0; font-size: .8rem; }
+.mv-row button { padding: 2px 8px; font-size: .78rem; }
+.mv-presets { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+.mv-presets .chip { font-size: .68rem; padding: 1px 6px; font-style: italic; text-align: left; max-width: 100%; white-space: normal; }
+.mp-fight { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .78rem; color: #e8b0b8; padding: 4px 6px; margin-bottom: 6px; border: 1px solid #5a2a34; border-radius: 4px; background: rgba(60,16,24,.35); }
+.mp-fight .chip { margin-left: auto; font-size: .72rem; padding: 1px 7px; }
+#mastersay { position: fixed; left: 50%; top: 150px; transform: translate(-50%, -10px); max-width: min(640px, calc(100vw - 32px)); padding: 12px 26px 14px; text-align: center; z-index: 44; pointer-events: none; opacity: 0; transition: opacity .5s, transform .5s;
+  background: radial-gradient(ellipse at center, rgba(40,28,22,.97), rgba(16,11,10,.97)); border: 1px solid #8a6a4a; border-radius: 4px; box-shadow: 0 0 0 3px rgba(0,0,0,.5), 0 14px 40px rgba(0,0,0,.75); }
+#mastersay.show { opacity: 1; transform: translate(-50%, 0); }
+.say-k { font-size: .7rem; text-transform: uppercase; letter-spacing: .14em; color: #b89a78; }
+.say-t { font-family: var(--serif); font-style: italic; font-size: 1.15rem; color: #f0e2c8; line-height: 1.35; margin-top: 3px; }
+
+/* comandi del nemico */
+.cmd.master-cmd { border-color: #8a4a5a; box-shadow: 0 0 0 1px rgba(160,70,90,.4), 0 10px 40px rgba(0,0,0,.6); }
+.cmd.master-cmd .cmd-title small { color: var(--muted); margin-left: 4px; }
+.mw-timer { margin-left: auto; font-family: var(--pixel); color: #e8a0b0; font-size: .85rem; }
+.enemy-cmd button small { display: block; }
+
+/* turno del Master */
+.mp-turn { font-size: .78rem; padding: 4px 7px; margin-bottom: 6px; border-radius: 4px; background: rgba(120,80,150,.25); border: 1px solid #7a5a8a; color: #ecd8f8; }
+.mp-turn.wait { background: rgba(0,0,0,.2); border-color: #3a3040; color: var(--muted); }
+.mp-traps { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: .76rem; color: #c8b0e0; margin-bottom: 6px; }
+.mp-traps .chip { font-size: .7rem; padding: 1px 6px; }
+#bottom .travel.master-turn { border-color: #7a5a8a; box-shadow: 0 0 0 1px rgba(150,100,180,.35), 0 10px 40px rgba(0,0,0,.6); }
+#bottom .travel.master-turn .mw-timer { margin-left: 10px; }
+
+/* ---------------- strumenti del Master (Guida del Dungeon Master) ---------------- */
+.mp-tabs { display: flex; gap: 2px; margin: 0 0 7px; border-bottom: 1px solid #3a3040; }
+.mp-tabs button { flex: 1; padding: 3px 2px; font-size: .68rem; border-radius: 4px 4px 0 0; background: transparent; border: 1px solid transparent; border-bottom: none; color: var(--muted); }
+.mp-tabs button.sel { background: rgba(120,80,150,.25); border-color: #6a5a7a; color: #ecd8f8; }
+.mt-sec { padding: 6px 7px 7px; margin-bottom: 6px; border: 1px solid #33293c; border-radius: 5px; background: rgba(0,0,0,.18); }
+.mt-sec h4 { margin: 0 0 5px; font-family: var(--title); font-size: .78rem; color: #d8b8e8; letter-spacing: .03em; display: flex; align-items: baseline; gap: 6px; }
+.mt-sec h4 small { font-family: var(--serif); color: var(--muted); font-size: .68rem; margin-left: auto; letter-spacing: 0; }
+.mt-sec input:not([type=checkbox]), .mt-sec textarea, .mt-sec select { width: 100%; font-size: .78rem; box-sizing: border-box; }
+.mt-sec .mt-row select, .mt-sec .mt-row input { width: auto; flex: 1; min-width: 0; }
+.mt-sec .mt-dc { flex: 0 0 56px !important; }
+.mt-sec textarea { resize: vertical; font-family: var(--serif); }
+.mt-sec .btnrow { margin-top: 5px; display: flex; gap: 5px; flex-wrap: wrap; }
+.mt-secret { margin-top: 5px; padding: 4px 7px; border-radius: 4px; background: rgba(60,40,80,.4); font-size: .8rem; color: #ecd8f8; }
+.mt-npc { font-size: .82rem; color: #e8dcc0; margin-bottom: 4px; font-style: italic; }
+.mt-check { display: flex; gap: 6px; align-items: center; font-size: .78rem; color: #cbbfa8; cursor: pointer; }
+.mt-hook { font-size: .76rem; color: #cbbfa8; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+.mt-hook b { color: #ecdcc0; }
+.mt-hook i { color: #b8a0c8; }
+.mt-clock { display: flex; align-items: center; gap: 6px; font-size: .8rem; margin-bottom: 4px; }
+.mt-clock b { flex: 1; color: #ecdcc0; }
+.mt-clock small { color: var(--muted); }
+.mt-clock button { padding: 0 7px; }
+svg.clock path { fill: #1a1420; stroke: #8a6a9a; stroke-width: 1; }
+svg.clock path.on { fill: #b070c8; }
+.clk.full svg.clock path.on { fill: #e0506a; }
+.clocks { display: flex; flex-direction: column; gap: 4px; padding: 5px 2px 1px; }
+.clk { display: flex; align-items: center; gap: 7px; font-size: .78rem; color: #e0d0e8; }
+.clk span { display: flex; flex-direction: column; line-height: 1.15; }
+.clk small { color: var(--muted); font-size: .68rem; }
+.mpanel.mini-wrap { padding: 6px 10px; }
+.mpanel.mini-wrap .mini { display: flex; gap: 8px; align-items: center; font-size: .82rem; color: #d8c8e0; }
+.mpanel.mini-wrap .mini span { margin-left: auto; color: var(--muted); font-size: .76rem; }
+.mt-build { margin: 2px 0 6px; padding: 5px 6px; border: 1px dashed #5a4a6a; border-radius: 4px; }
+.mt-build .chip { font-size: .68rem; padding: 1px 6px; }
+.mt-diff { display: flex; gap: 2px; margin: 4px 0 2px; }
+.mt-diff i { flex: 1; text-align: center; font-style: normal; font-size: .64rem; padding: 2px 0; border-radius: 3px; background: #1a1420; color: var(--muted); border: 1px solid #3a3040; }
+.mt-diff i.on { background: color-mix(in srgb, var(--dc) 30%, #1a1420); border-color: var(--dc); color: #fff; }
+.m-screen { font-size: .72rem; color: #c8b0e0; padding: 2px 4px 4px; }
+.adv-tag { display: inline-block; margin: 0 0 6px; padding: 3px 10px; border-radius: 12px; font-size: .8rem; background: rgba(90,140,80,.25); border: 1px solid #6a9a5a; color: #d8f0c8; }
+.adv-tag.dis { background: rgba(140,60,70,.25); border-color: #9a5a6a; color: #f8d0d8; }
+.adv-pick { display: flex; gap: 4px; align-items: center; margin: 0 0 6px; font-size: .8rem; color: #d8b8e8; }
+.chip.insp { margin-top: 4px; border-color: #c8a050; color: #ffe0a0; }
+.insp-badge { filter: drop-shadow(0 0 4px rgba(255,210,120,.8)); }
+.xcard-row { display: flex; justify-content: flex-end; padding: 4px 12px 8px; }
+.hooks i { color: #b8a0c8; }
+#masterrecap { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; background: rgba(6,4,10,.72); }
+#masterrecap.show { display: flex; }
+.recap-box { max-width: min(560px, calc(100vw - 32px)); padding: 18px 26px 20px; text-align: center; background: radial-gradient(ellipse at top, rgba(44,32,24,.98), rgba(16,11,10,.98)); border: 1px solid #8a6a4a; border-radius: 4px; box-shadow: 0 0 0 3px rgba(0,0,0,.5), 0 20px 60px rgba(0,0,0,.8); }
+.recap-k { font-family: var(--title); color: #d8b890; letter-spacing: .1em; text-transform: uppercase; font-size: .82rem; }
+.recap-t { font-family: var(--serif); font-style: italic; font-size: 1.1rem; color: #f0e2c8; line-height: 1.45; margin: 10px 0 14px; }

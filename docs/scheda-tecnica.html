@@ -108,6 +108,7 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
     <li><a href="#rendering">Rendering HD-2D</a></li>
     <li><a href="#salvataggi">Salvataggi</a></li>
     <li><a href="#contenuti">Contenuti</a></li>
+    <li><a href="#master">Il Master</a></li>
     <li><a href="#test">Test e note</a></li>
   </ol>
 </nav>
@@ -195,7 +196,7 @@ flowchart LR
     <tbody>
       <tr><td><code>hello</code></td><td>client → server</td><td><code>{name, code, hostKey, token}</code>. Risponde con <code>playerId</code>, <code>token</code>, <code>isHost</code>. Il token resta in <code>sessionStorage</code> e permette di rientrare senza codice.</td></tr>
       <tr><td><code>action</code></td><td>client → server</td><td><code>{type, ...}</code>, smistata da <code>Game.handle()</code> (circa 35 tipi: <code>travel_roll</code>, <code>move</code>, <code>vote</code>, <code>combat</code>, <code>buy</code>…). Gli errori di regola sono stringhe lanciate e tornano al client come <code>{ok:false, error}</code>. Il client usa un timeout di 8 s.</td></tr>
-      <tr><td><code>state</code></td><td>server → tutti</td><td><code>{players, game, code}</code> con lo stato intero, senza i token. Più modifiche nello stesso tick sono raggruppate in un solo invio con <code>setImmediate</code>.</td></tr>
+      <tr><td><code>state</code></td><td>server → ognuno</td><td><code>{players, game, code}</code> con lo stato intero, senza i token. Ogni socket riceve <code>Game.view(playerId)</code>: è identico per tutti, tranne la mano del Master, che vede solo lui (agli altri arriva <code>handCount</code>). Più modifiche nello stesso tick sono raggruppate in un solo invio con <code>setImmediate</code>.</td></tr>
       <tr><td><code>saves</code> / <code>legends</code></td><td>client → server</td><td>Elenco dei salvataggi e delle Leggende su disco.</td></tr>
       <tr><td><code>chat</code></td><td>client → server</td><td>Testo tagliato a 240 caratteri, scritto nel diario come voce di tipo <code>chat</code>.</td></tr>
       <tr><td><code>ping_check</code></td><td>andata e ritorno</td><td>Ogni 3 s il client misura la latenza e la mostra nell'HUD.</td></tr>
@@ -384,8 +385,93 @@ Tone mapping ACES Filmic · esposizione 1.05 · ombre PCF morbide 2048² · pixe
   </table></div>
 </section>
 
+<section id="master">
+  <h2><span class="n">14</span>Il Master</h2>
+  <p>Modalità «Gioco con il Master» (menu iniziale, oppure <code>goal: 'master'</code> nella lobby): fino a 4 eroi guidati dai giocatori e <strong>un solo Master</strong> per stanza, che non guida eroi. Il ruolo si prende nella lobby con <code>master_claim</code> e si lascia con <code>master_release</code>. Chi ha eroi non può diventare Master e al Master non si possono assegnare eroi. La partita è sempre online, perché la mano va tenuta nascosta. Il codice è in <code>server/master.js</code> (regole), <code>shared/data/master.js</code> (carte e costanti) e <code>client/js/ui/master.js</code> (interfaccia).</p>
+  <h3>Cosa cambia rispetto alla campagna</h3>
+  <ul>
+    <li>Gli <strong>incontri casuali</strong> durante il cammino e gli <strong>agguati notturni</strong> sono spenti: le battaglie le propone il Master. Restano i punti d'interesse della mappa e la storia dei tre atti.</li>
+    <li>Il Master <strong>non vota</strong>: <code>Game.voters()</code> esclude il suo id, e la votazione si chiude quando hanno votato tutti gli altri giocatori connessi.</li>
+    <li>Il Master vede tutta la mappa, anche le caselle non scoperte (solo nel suo client: il server non cambia <code>rev</code>). Ha anche la «vista d'insieme», che allontana la camera sul centro della mappa.</li>
+  </ul>
+  <h3>Mazzi, mano e Trame</h3>
+  <p>Quattro mazzi: <b>Evento</b> (uno degli eventi casuali dell'atto, scelto sull'eroe indicato), <b>Combattimento</b> (Agguato con i nemici del bioma, Pattuglia con nemici già noti, Campione Oscuro d'élite; il Master sceglie anche lo sfondo), <b>Terreno</b> (cambia il bioma di una casella o di un'area di raggio 1; durante una battaglia cambia lo sfondo) e <b>Imprevisto</b> (doni e sventure immediati, come cure, razioni, passi in più o in meno, Cenere Marea).</p>
+<div class="formula">mano massima 5 · all'inizio 5 carte e 3 Trame
+a ogni alba (nightfall): Trame += 3 (massimo 6), pesca fino a 5 carte, battaglie del giorno = 0
+costi: Evento 2 · Agguato/Pattuglia 2 · Campione 3 · Terreno 1 (area 2) · Imprevisto 1–2
+limite: al massimo 1 Combattimento per giornata; sulla mappa si gioca solo nel turno del Master (il Terreno anche in battaglia)</div>
+  <h3>Criterio di pesca</h3>
+  <p>Ogni carta pescata nasce in due passi: prima si sceglie il mazzo con una tabella pesata, poi la carta dentro il mazzo. I pesi dipendono dal contesto (<code>deckContext()</code>): atto, Cenere Marea, bioma della casella dell'eroe di turno, PV medi del gruppo (in percentuale), razioni ed eroi caduti. Il pannello del Master mostra le probabilità correnti del prossimo mazzo.</p>
+<div class="formula"><span class="c">// 1) mazzo (typeWeights)</span>
+fattorePV   = PV ≥ 70% → 1.3 · PV ≥ 40% → 1 · altrimenti 0.4
+Evento         3
+Combattimento  3 × fattorePV × (1 + Cenere/100)
+Terreno        2 × (Cenere > 50 ? 1.5 : 1)
+Imprevisto     2 × (PV &lt; 40% o razioni &lt; 3 o eroi caduti ? 1.5 : 1)
+<span class="c">// 2) carta nel mazzo</span>
+Evento         eventi dell'atto (non speciali, non già in mano); ×2 se l'evento è legato al bioma; ×3 per gli eventi di riposo se PV &lt; 50%
+Combattimento  Agguato 3 · Pattuglia 2 · Campione (PV ≥ 70% ? 2 : 0.5) × (atto ≥ 2 ? 1.5 : 1); nemici dalla tabella atto + bioma
+Terreno        «muta» 3 · «frana» 1 + Cenere/50; bioma: 0.5 + 2 × presenze nell'atto (+ Cenere/20 per la Cenere); mai montagne o acqua
+Imprevisto     benevoli 1 (×3 riposo se PV &lt; 50%, ×3 cibo se razioni &lt; 3) · avversi 1 + Cenere/50 (×0.3 per i danni se PV &lt; 35%)</div>
+  <p>L'idea: con il gruppo in salute e la Cenere alta il mazzo spinge verso battaglie e terreni ostili; con il gruppo ferito o affamato offre più riposo e cibo. Le Trame e il limite di una battaglia al giorno impediscono al Master di accumulare scontri. Scartare non fa guadagnare nulla: libera solo un posto per la pesca dell'alba.</p>
+  <h3>Il turno del Master</h3>
+  <p>Sulla mappa il Master non interrompe i giocatori: gioca solo nel suo turno, che è una fase di <code>s.travel.stage</code>.</p>
+<div class="formula"><span class="c">// giornata con il Master</span>
+dawn (alba)  → roll → assign → move → master (reazione) → roll del prossimo eroe → … → notte → dawn
+dawn     quante carte Terreno e Imprevisto vuole, più le trappole; finisce con master_pass («Inizia la giornata») o dopo 40 s
+master   dopo ogni eroe (advanceTurn): UNA carta, di norma sull'eroe che ha appena camminato (masterFor), o una trappola,
+         oppure master_pass («Passo»); dopo 25 s passa da solo. Se la carta apre un evento o una battaglia,
+         il turno passa al prossimo eroe quando la scena finisce (controllo in fondo a Game.handle)
+salto    il turno non si apre se il Master è disconnesso o non ha carte che può pagare (masterCanAct)</div>
+  <p>Durante <code>dawn</code> e <code>master</code> i giocatori non possono tirare né muovere; solo il Master (o l'host, per sbloccare) può chiudere il turno. Il turno della prima alba si apre all'inizio della campagna.</p>
+  <ul>
+    <li><strong>Trappole</strong> (<code>master_arm {uid, q, r, bg}</code>): una carta Evento o Combattimento si paga subito e si nasconde su una casella libera e percorribile, senza luoghi. Se ne tengono al massimo 2. Scatta in <code>move()</code> sul primo eroe che entra nella casella, e il movimento si ferma lì. I giocatori ricevono solo <code>armedCount</code> e l'avviso «Qualcosa si muove nell'ombra»; il Master vede le sue trappole illuminate sulla mappa.</li>
+    <li><strong>Vento in Poppa / Nebbia Fitta</strong>: non cambiano più i passi durante il movimento. Scrivono <code>s.stepMods[eroe] = ±2</code>, che si applica in <code>travelConfirm()</code> al prossimo turno di quell'eroe.</li>
+  </ul>
+  <h3>Il Master in battaglia</h3>
+  <p>Quando in <code>nextTurn()</code> tocca a un nemico e il Master è connesso, il nemico non agisce da solo. Il server scrive <code>combat.masterWait = {uid, key, ms}</code> e aspetta l'azione <code>master_enemy</code> con <code>{skill, target}</code>. Il Master sceglie fra l'attacco e le abilità del nemico (<code>enemySkills()</code>: con Silenzio resta solo l'attacco, «Evoca Servitori» rispetta la ricarica) e poi il bersaglio, dal menu o cliccandolo nella scena. Valgono le stesse regole dell'IA:</p>
+  <ul>
+    <li>la prima fila degli eroi protegge la seconda dal corpo a corpo;</li>
+    <li>un eroe con Provocazione obbliga a colpire lui;</li>
+    <li>le cure («Cura Oscura») vanno su un alleato del nemico.</li>
+  </ul>
+<div class="formula">master_enemy {skill, target}   → useSkill(), poi il turno avanza dopo 0,95 s
+master_enemy {kind: 'auto'}    → questo nemico agisce con l'IA («D'istinto»)
+master_enemy {kind: 'auto_toggle'} → combat.masterAuto: tutti i nemici di questa battaglia tornano all'IA (e viceversa)
+nessun ordine entro MASTER_WAIT = 45 s → il nemico agisce d'istinto (il gioco non resta mai bloccato)
+Master disconnesso → l'IA agisce come nella campagna normale</div>
+  <p>Il Master vede un conto alla rovescia nel menu del nemico; i giocatori vedono «Il Master sceglie la mossa di…».</p>
+  <h3>La voce del Master</h3>
+  <p>In ogni fase di gioco il Master può narrare una frase (al massimo 200 caratteri) con <code>master_say {text}</code>, scritta da lui o scelta tra le frasi pronte per mappa, battaglia ed evento. Il server la salva in <code>master.say = {seq, text}</code> e nel diario; i client la mostrano a tutto il tavolo in un cartiglio, per un tempo che cresce con la lunghezza del testo.</p>
+  <h3>Strumenti del Master (dalla Guida del Dungeon Master)</h3>
+  <p>Il pannello del Master ha cinque schede: <b>Carte</b> (mano, trappole, vista della mappa), <b>Tavolo</b>, <b>Voce</b>, <b>Orologi</b> e <b>Schermo</b>. Le regole stanno in <code>server/master.js</code>, le costanti in <code>shared/data/master.js</code> e l'interfaccia in <code>client/js/ui/mastertools.js</code>.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Strumento</th><th>Azione</th><th>Regole</th></tr></thead>
+    <tbody>
+      <tr><td>Prova improvvisata</td><td><code>master_check {heroId, stat, dc, adv, ok, ko, text}</code></td><td>Nel turno del Master, 1 Trama, CD 5–25. Il server crea un evento al volo (<code>s.customEvent</code>, id <code>prova_master</code>): senza voto, si passa subito al tiro, e tira solo l'eroe chiamato. Il Master sceglie l'esito di successo e di fallimento da <code>CHECK_OUTCOMES</code> (oro, ferita, oggetto, scoperta, XP, Ispirazione, agguato…).</td></tr>
+      <tr><td>Vantaggio / svantaggio</td><td><code>master_adv {mode: 1|0|−1}</code></td><td>Su qualsiasi prova in attesa del tiro: 2d20, si tiene il migliore o il peggiore. Il tiro registra <code>roll.dice</code> e <code>roll.adv</code>.</td></tr>
+      <tr><td>Ispirazione</td><td><code>master_inspire {heroId}</code>, <code>use_inspiration {heroId}</code></td><td>Il Master la dà (al massimo 2 al giorno, una per eroe). Il giocatore la spende prima di tirare e ottiene vantaggio. Come in D&D, vantaggio e svantaggio si annullano: <code>sign(adv + ispirazione)</code>.</td></tr>
+      <tr><td>Costruttore di incontri</td><td><code>master_play {uid, enemies: [...]}</code></td><td>Il budget è la somma, per ogni eroe vivo, di <code>BASE[atto] × (1 + 0,15 × (livello − 1))</code>, con BASE 30/60/100. Il valore è la somma degli XP dei nemici × 1 (un nemico), 1,5 (due) o 2 (tre o più). Rapporto ≤ 0,8 Facile (1 Trama), ≤ 1,2 Media (2), ≤ 1,7 Difficile (3), ≤ 2,4 Mortale (4); oltre non si può. Al massimo 5 nemici, solo quelli dell'atto, senza boss.</td></tr>
+      <tr><td>Azioni leggendarie</td><td><code>master_enemy {kind:'legendary', act, target}</code></td><td>Un boss guidato dal Master ha 3 azioni per round. Dopo il turno di ogni eroe si apre una finestra di 8 s (<code>combat.legendWait</code>): Colpo (1), Ruggito che può terrorizzare (2), Rigenerazione (2), oppure «Lascia correre».</td></tr>
+      <tr><td>Morale</td><td><code>master_enemy {kind:'flee'|'surrender'}</code></td><td>Solo un nemico comune sotto metà PV, nel suo turno. Esce dalla battaglia; se si arrende rivela i sentieri vicini (raggio 4).</td></tr>
+      <tr><td>Percezione e indizi</td><td><code>master_arm {…, hint}</code></td><td>La Vedetta scopre e disinnesca le trappole entro 1 casella (dado 3+) o 2 (dado 5+). Chi si ferma accanto a una trappola con indizio lo vede comparire a tutti nel cartiglio.</td></tr>
+      <tr><td>Carta X</td><td><code>x_card</code></td><td>Strumento di sicurezza al tavolo: qualsiasi giocatore (non il Master) salta una scena che non è della storia principale, senza spiegazioni.</td></tr>
+      <tr><td>Orologi di progresso</td><td><code>master_clock {op, name, size, id, d}</code></td><td>Da 4, 6 o 8 spicchi, al massimo 4 orologi, visibili a tutti nel riquadro del Master. Quando un orologio è pieno parte l'avviso a tutto il tavolo.</td></tr>
+      <tr><td>Agganci personali</td><td>alla creazione dell'eroe</td><td>Ogni eroe ha un ideale, un legame e un difetto (<code>HOOKS</code> in <code>heroes.js</code>), visibili nella scheda e nello Schermo del Master. Si rigenerano con i tratti.</td></tr>
+      <tr><td>Ricompense su misura</td><td><code>master_reward {kind:'item'|'level'}</code></td><td>Un oggetto scelto per un eroe: raro, con un affisso, di livello al massimo atto+1; costa 2 Trame, uno al giorno. La progressione a tappe dà +1 livello a tutto il gruppo, una volta per atto.</td></tr>
+      <tr><td>Schermo, tiri segreti, note</td><td><code>master_secret</code>, <code>master_notes</code></td><td>Statistiche, debolezze e resistenze dei nemici nel menu di comando; tiri d20 + bonus visibili solo al Master; note private. <code>masterView</code> toglie <code>secret</code> e <code>notes</code> dalla vista dei giocatori.</td></tr>
+      <tr><td>PNG al volo</td><td><code>master_say {text, as}</code></td><td>Generatore di nome, carattere e voce; la narrazione può uscire «come» il PNG.</td></tr>
+      <tr><td>Riepilogo</td><td><code>master_recap {text}</code></td><td>«Nella puntata precedente…»: compare a tutti i giocatori una volta per versione (in <code>sessionStorage</code>).</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Avviso ai giocatori</h3>
+  <p>Ogni carta giocata scrive <code>master.lastPlay = {seq, type, name, text, target}</code> e una voce nel diario. Quando <code>seq</code> cresce, i client mostrano un riquadro in cima allo schermo con tipo, nome ed effetto della carta. Al primo stato ricevuto il client non ripete l'ultima carta.</p>
+  <h3>Rendering del cambio di terreno</h3>
+  <p>Il server cambia <code>tile.b</code>, ricalcola l'altezza nel range del bioma (dipende da <code>tile.dec</code>, quindi è ripetibile) e incrementa <code>map.v</code>. <code>WorldView.updateTile()</code> si accorge che il bioma è cambiato e ricostruisce la casella con terreno e decorazioni nuovi. In battaglia <code>BattleView.sync()</code> rifà l'ambiente quando cambia <code>combat.bg</code>.</p>
+</section>
+
 <section id="test">
-  <h2><span class="n">14</span>Test e note</h2>
+  <h2><span class="n">15</span>Test e note</h2>
   <p>La suite crea un <code>Game</code> senza rete, sostituisce i timer con una coda svuotata a mano e fa giocare un bot.</p>
   <div class="scroll"><table>
     <thead><tr><th>Test</th><th>Cosa verifica</th></tr></thead>
@@ -394,9 +480,10 @@ Tone mapping ACES Filmic · esposizione 1.05 · ombre PCF morbide 2048² · pixe
       <tr><td>formule delle prove</td><td><code>successChance</code> e <code>checkBonus</code></td></tr>
       <tr><td>mappe: il boss è sempre raggiungibile</td><td>Su molti semi, per tutti e 3 gli atti</td></tr>
       <tr><td>campagna completa fino al finale</td><td>Un bot gioca i 3 atti senza errori fino al finale</td></tr>
+      <tr><td>Master: lobby, mano, pesi, carte, alba</td><td><code>tests/master.test.js</code>: un solo Master che non guida eroi e non vota, mano visibile solo a lui, pesi che seguono PV e Cenere, carte Terreno/Evento/Combattimento con costi e limiti, Trame e pesca all'alba, comando dei nemici (bersagli validi, timeout, modalità automatica), narrazione, turni del Master (alba, reazione, tempo scaduto, salto automatico), trappole e passi sul turno dopo, prove improvvisate, vantaggio e Ispirazione, costruttore di incontri, azioni leggendarie, morale, Vedetta e indizi, Carta X, orologi, ricompense, schermo e riepilogo</td></tr>
     </tbody>
   </table></div>
-  <div class="note ok"><b>Verificato il 18/11/2026:</b> <code>npm test</code> passa 4 test su 4 in circa 0,3 s con Node 24.21. Lo script è <code>node --test</code> senza argomenti: Node trova da solo i file <code>*.test.js</code> e funziona sia con Node 20 sia con le versioni più recenti.</div>
+  <div class="note ok"><b>Verificato il 18/11/2026:</b> <code>npm test</code> passa tutti i test (21 su 21 il 22/11/2026, in circa 0,6 s con Node 24.21). Lo script è <code>node --test</code> senza argomenti: Node trova da solo i file <code>*.test.js</code> e funziona sia con Node 20 sia con le versioni più recenti.</div>
   <h3>Limiti da conoscere</h3>
   <ul>
     <li>A ogni modifica viene inviato lo stato intero, senza differenze. Va bene per 6 giocatori, ma il traffico cresce con mappa e diario.</li>

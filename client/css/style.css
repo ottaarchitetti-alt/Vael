@@ -154,9 +154,13 @@ code { font-family: var(--pixel); color: var(--gold2); }
 
 /* d6 CSS 3D */
 .d6 { width: 44px; height: 44px; perspective: 300px; }
-.cube { width: 44px; height: 44px; position: relative; transform-style: preserve-3d; transform: var(--final); }
-.cube.rolling { animation: roll6 1.1s cubic-bezier(.2,.7,.3,1) forwards; }
-@keyframes roll6 { 0% { transform: rotateX(0) rotateY(0) rotateZ(0) translateY(-30px); } 60% { transform: rotateX(720deg) rotateY(540deg) rotateZ(180deg) translateY(0); } 100% { transform: var(--final); } }
+.cube { width: 44px; height: 44px; position: relative; transform-style: preserve-3d; transform: translateY(0) rotateX(var(--fx, 0deg)) rotateY(var(--fy, 0deg)) rotateZ(0deg); }
+/* stessa lista di trasformazioni all'inizio e alla fine: il dado gira di giri interi e si ferma una sola volta, sulla faccia vera */
+.cube.rolling { animation: roll6 1.2s cubic-bezier(.15,.65,.25,1) forwards; }
+@keyframes roll6 {
+  0% { transform: translateY(-30px) rotateX(calc(var(--fx, 0deg) + 720deg)) rotateY(calc(var(--fy, 0deg) + 720deg)) rotateZ(360deg); }
+  100% { transform: translateY(0) rotateX(var(--fx, 0deg)) rotateY(var(--fy, 0deg)) rotateZ(0deg); }
+}
 .face { position: absolute; width: 44px; height: 44px; background: linear-gradient(135deg, #f8ecd0, #d8c098); border: 1px solid #8a6a3a; border-radius: 7px; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); padding: 5px; box-shadow: inset 0 0 6px rgba(120,80,30,.5); }
 .face span.pip { background: #5a1a1a; border-radius: 50%; margin: 2px; box-shadow: inset 0 1px 1px #000; }
 .f1 { transform: translateZ(22px); } .f2 { transform: rotateX(90deg) translateZ(22px); } .f3 { transform: rotateY(-90deg) translateZ(22px); } .f4 { transform: rotateY(90deg) translateZ(22px); } .f5 { transform: rotateX(-90deg) translateZ(22px); } .f6 { transform: rotateY(180deg) translateZ(22px); }
@@ -203,11 +207,11 @@ code { font-family: var(--pixel); color: var(--gold2); }
 #dice { position: fixed; top: 30%; left: 50%; transform: translate(-50%, -50%); z-index: 20; display: none; flex-direction: column; align-items: center; pointer-events: none; }
 #dice.show { display: flex; }
 .d20wrap { position: relative; width: 260px; height: 260px; filter: drop-shadow(0 0 30px rgba(255,170,80,.5)); }
-.d20num { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--title); font-weight: 900; font-size: 3.2rem; color: #fff8e0; text-shadow: 0 0 10px #000, 0 0 20px #000, 0 2px 0 #000; }
-.d20num.final { animation: pop .4s ease-out; }
-@keyframes pop { 0% { transform: scale(2); opacity: 0; } 100% { transform: scale(1); } }
-.d20wrap.nat20 .d20num { color: #ffe45c; text-shadow: 0 0 20px #ffb547, 0 0 40px #ffb547; }
-.d20wrap.nat1 .d20num { color: #ff5c6a; }
+/* il numero è stampato sulla faccia del dado: all'arresto il dado fa solo un piccolo colpo e si illumina */
+.d20wrap.landed canvas { animation: pop .35s ease-out; }
+@keyframes pop { 0% { transform: scale(1.12); } 100% { transform: scale(1); } }
+.d20wrap.nat20 { filter: drop-shadow(0 0 30px #ffd040) drop-shadow(0 0 60px #ffb547); }
+.d20wrap.nat1 { filter: drop-shadow(0 0 30px #ff3c4a); }
 .d20info { text-align: center; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 16px; }
 .d20who { font-family: var(--title); color: var(--gold2); } .d20dc { font-family: var(--pixel); color: var(--muted); }
 .d20res { display: flex; flex-direction: column; font-family: var(--title); } .d20res .calc { font-family: var(--pixel); font-size: 1.1rem; } .d20res .verdict { font-size: 1.3rem; letter-spacing: .1em; } .d20res.ok .verdict { color: var(--good); } .d20res.ko .verdict { color: var(--bad); }

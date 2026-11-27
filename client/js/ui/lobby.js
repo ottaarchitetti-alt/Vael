@@ -18,6 +18,11 @@ export function renderLobby(app) {
   const full = state.heroes.length >= MAX_HEROES;
   const myHeroes = state.heroes.filter((h) => h.owner === me?.playerId).length;
   const local = state.mode === 'local';
+  // modalità Master: un giocatore racconta e non guida eroi
+  const masterMode = state.goal === 'master';
+  const mst = state.master;
+  const mstP = mst && players.find((p) => p.id === mst.pid);
+  const iAmMaster = !!mst && mst.pid === me?.playerId;
 
   const invite = `
     <div class="panel invite">
@@ -32,7 +37,7 @@ export function renderLobby(app) {
   const plist = `
     <div class="panel players">
       <h3>Compagnia (${players.filter((p) => p.connected).length})</h3>
-      ${players.map((p) => `<div class="pl ${p.connected ? '' : 'off'}"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${p.isHost ? ' <span class="tag">host</span>' : ''}${p.id === me?.playerId ? ' <span class="tag you">tu</span>' : ''}</div>`).join('')}
+      ${players.map((p) => `<div class="pl ${p.connected ? '' : 'off'}"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${p.isHost ? ' <span class="tag">host</span>' : ''}${mst?.pid === p.id ? ' <span class="tag master">🎭 Master</span>' : ''}${p.id === me?.playerId ? ' <span class="tag you">tu</span>' : ''}</div>`).join('')}
     </div>`;
 
   const classCards = Object.values(CLASSES).map((c) => `
@@ -47,6 +52,33 @@ export function renderLobby(app) {
   const an = ui.previewAnim || 'idle';
   const SC = 4;
   const st = heroStrip(preview, an, an === 'guard' ? 1 : 12, SC); // fotogrammi presi dalla marionetta animata
+
+  const masterRole = masterMode ? `
+    <div class="panel master-role">
+      <h3>🎭 Il Master</h3>
+      ${mstP ? `<p><b style="color:${mstP.color}">${esc(mstP.name)}</b> racconta la storia${mstP.connected ? '' : ' <span class="muted">(disconnesso)</span>'}.</p>` : '<p class="muted">Nessun Master. Uno di voi deve prendere il ruolo: non guiderà eroi, ma sceglierà eventi, battaglie e terreni.</p>'}
+      ${iAmMaster ? '<button data-act="master_release">Lascia il ruolo</button>'
+        : !mstP || !mstP.connected ? `<button class="primary" data-act="master_claim" ${myHeroes ? 'disabled title="Rimuovi prima i tuoi eroi"' : ''}>🎭 Diventa Master</button>${myHeroes ? '<p class="muted small">Il Master non guida eroi: rimuovi prima i tuoi.</p>' : ''}`
+          : isHost ? '<button class="ghost" data-act="master_release">Togli il ruolo</button>' : ''}
+      <p class="muted small">Un solo Master per stanza, fino a 4 eroi per il gruppo.</p>
+    </div>` : '';
+
+  const masterDesk = `
+    <div class="panel creator master-desk">
+      <h3>🎭 Il tavolo del Master</h3>
+      <p>Non guidi eroi: racconti. Durante il viaggio hai una <b>mano di carte</b> pescate da quattro mazzi e le giochi spendendo <b>Trame</b>.</p>
+      <ul class="m-rules">
+        <li><b>📜 Evento</b> — una scena con scelte e prove sull'eroe che scegli (2 Trame).</li>
+        <li><b>⚔ Combattimento</b> — una battaglia contro l'eroe scelto e i compagni entro 3 caselle; scegli tu lo sfondo (2–3 Trame, una al giorno).</li>
+        <li><b>⛰ Terreno</b> — cambia il bioma di una casella o di un'area: clicchi la casella sulla mappa; in battaglia cambia lo sfondo (1–2 Trame).</li>
+        <li><b>✶ Imprevisto</b> — doni e sventure immediati (1–2 Trame).</li>
+      </ul>
+      <p>Hai <b>3 Trame</b> all'inizio e ne guadagni <b>3 a ogni alba</b> (al massimo 6); a ogni alba peschi fino ad avere <b>5 carte</b>. Il mazzo pende secondo l'atto, la Cenere Marea, il bioma dove si trova l'eroe di turno e lo stato del gruppo: con pochi PV arrivano più carte di riposo e meno battaglie.</p>
+      <p>Sulla mappa giochi nel <b>tuo turno</b>: all'alba prepari la giornata (Terreno, Imprevisti, trappole nascoste) e dopo ogni eroe puoi reagire con una carta o passare.</p>
+      <p>In battaglia <b>comandi tu i nemici</b>: a ogni loro turno scegli mossa e bersaglio (hai 45 secondi, poi agiscono d'istinto). Con la <b>voce del Master</b> narri frasi che compaiono a tutto il tavolo.</p>
+      <p>Nel pannello trovi anche gli strumenti di un vero master: <b>prove improvvisate</b> con vantaggio e svantaggio, <b>Ispirazione</b>, <b>costruttore di incontri</b>, <b>orologi di progresso</b>, PNG al volo, ricompense su misura, tiri segreti e note. Ai boss dai tu le <b>azioni leggendarie</b>.</p>
+      <p class="muted small">Gli incontri casuali sono spenti: le battaglie le scegli tu. Vedi tutta la mappa, anche dove il gruppo non è ancora arrivato.</p>
+    </div>`;
 
   const creator = `
     <div class="panel creator">
@@ -99,8 +131,9 @@ export function renderLobby(app) {
       }).join('')}
       ${isHost ? `
         <div class="host-ctrl">
-          <div class="goal-pick">${[['campaign', '📜 Campagna', 'La storia in 3 atti'], ['abyss', '🕳 Abisso', 'Piani infiniti di battaglie']].map(([g, n, t]) => `<button class="chip ${(state.goal || 'campaign') === g ? 'sel' : ''}" data-act="set_goal" data-goal="${g}" title="${t}">${n}</button>`).join('')}</div>
-          <button class="primary big" data-act="start" ${state.heroes.length ? '' : 'disabled'}>${state.goal === 'abyss' ? '🕳 Scendi nell’Abisso' : '⚔ Inizia la campagna'}</button>
+          <div class="goal-pick">${[['campaign', '📜 Campagna', 'La storia in 3 atti'], ['master', '🎭 Master', 'La campagna raccontata da un Master'], ['abyss', '🕳 Abisso', 'Piani infiniti di battaglie']].map(([g, n, t]) => `<button class="chip ${(state.goal || 'campaign') === g ? 'sel' : ''}" data-act="set_goal" data-goal="${g}" title="${t}">${n}</button>`).join('')}</div>
+          <button class="primary big" data-act="start" ${state.heroes.length && (!masterMode || mstP?.connected) ? '' : 'disabled'}>${state.goal === 'abyss' ? '🕳 Scendi nell’Abisso' : masterMode ? '🎭 Inizia la storia' : '⚔ Inizia la campagna'}</button>
+          ${masterMode && !mstP ? '<p class="muted small">Serve un Master per iniziare.</p>' : ''}
           <button data-act="show_saves">📂 Carica partita</button>
           ${ui.saves ? `<div class="saves">${ui.saves.length ? ui.saves.map((s) => `<div class="save"><div><b>${esc(s.name)}</b><br><small>Atto ${s.act} · giorno ${s.day} · ${new Date(s.date).toLocaleString('it-IT')}</small><br><small class="muted">${esc(s.heroes)}</small></div><button data-act="load" data-file="${esc(s.file)}">Carica</button></div>`).join('') : '<p class="muted">Nessun salvataggio.</p>'}</div>` : ''}
         </div>` : `<p class="muted">In attesa che l'host avvii la campagna${myHeroes ? '' : ' — crea il tuo eroe!'}</p>`}
@@ -111,11 +144,11 @@ export function renderLobby(app) {
       <div class="lobby-head">
         ${isHost ? '<button class="ghost back-menu" data-act="to_menu">◂ Menu principale</button>' : ''}
         <h1>Ceneri di Vael</h1>
-        <div class="subtitle">${state.goal === 'abyss' ? '🕳 Abisso Senza Fondo — ' : ''}${local ? '🏠 Campagna locale — tutti gli eroi si giocano da questo PC' : '🌐 Campagna online — un gioco di ruolo cooperativo nel crepuscolo eterno'}</div>
+        <div class="subtitle">${state.goal === 'abyss' ? '🕳 Abisso Senza Fondo — ' : masterMode ? '🎭 Gioco con il Master — ' : ''}${local ? '🏠 Campagna locale — tutti gli eroi si giocano da questo PC' : '🌐 Campagna online — un gioco di ruolo cooperativo nel crepuscolo eterno'}</div>
       </div>
       <div class="lobby-grid">
-        <div class="col">${local ? '<div class="panel"><h3>Campagna locale</h3><p class="small">Crea da 1 a 4 eroi: li guiderai tutti tu. In battaglia agiscono uno alla volta secondo la velocità, e nel viaggio assegni i dadi un eroe alla volta.</p><p class="muted small">Per giocare con altre persone torna al menu e scegli «Campagna online».</p></div>' : invite + plist}<div class="panel lore"><h3>Il Mondo</h3><div class="lore-text">${nl2p(LORE)}</div></div></div>
-        <div class="col wide">${creator}</div>
+        <div class="col">${local ? '<div class="panel"><h3>Campagna locale</h3><p class="small">Crea da 1 a 4 eroi: li guiderai tutti tu. In battaglia agiscono uno alla volta secondo la velocità, e nel viaggio assegni i dadi un eroe alla volta.</p><p class="muted small">Per giocare con altre persone torna al menu e scegli «Campagna online».</p></div>' : invite + plist + masterRole}<div class="panel lore"><h3>Il Mondo</h3><div class="lore-text">${nl2p(LORE)}</div></div></div>
+        <div class="col wide">${iAmMaster ? masterDesk : creator}</div>
         <div class="col">${party}</div>
       </div>
     </div>`;

@@ -90,6 +90,7 @@ export class BattleView {
   }
 
   buildEnv(biome, act) {
+    this.envBg = biome;
     while (this.env.children.length) this.env.remove(this.env.children[0]);
     const bd = BIOMES[biome] || BIOMES.prato;
     const A = ACTS[act] || ACTS[1];
@@ -109,6 +110,7 @@ export class BattleView {
     const path = new THREE.Mesh(new THREE.PlaneGeometry(44, 4.2), new THREE.MeshStandardMaterial({ map: ptex, roughness: 1 }));
     path.rotation.x = -Math.PI / 2; path.position.set(0, 0.01, 0); path.receiveShadow = true;
     this.env.add(path);
+    this.buildGrid();
     // fondale dipinto
     const [bc, bx] = canvas(256, 96);
     const g = bx.createLinearGradient(0, 0, 0, 96);
@@ -146,6 +148,52 @@ export class BattleView {
     }
   }
 
+  // Griglia a terra: per ogni schieramento 2 file (fronte e retro) x 3 corsie, una casella per posizione.
+  // La fila del fronte è più marcata; le scritte FRONTE/RETRO stanno sul lato verso la camera.
+  buildGrid() {
+    const cellTex = (col, strong) => {
+      const [c, x] = canvas(64, 64);
+      x.fillStyle = col; x.globalAlpha = strong ? 0.13 : 0.05;
+      x.beginPath(); x.roundRect(4, 4, 56, 56, 8); x.fill();
+      x.globalAlpha = strong ? 0.95 : 0.5; x.lineWidth = strong ? 3 : 2; x.strokeStyle = col;
+      x.beginPath(); x.roundRect(4, 4, 56, 56, 8); x.stroke();
+      const t = texFromCanvas(c); t.magFilter = t.minFilter = THREE.LinearFilter;
+      return t;
+    };
+    const labelTex = (txt, col) => {
+      const [c, x] = canvas(256, 64);
+      x.font = 'bold 34px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.lineWidth = 6; x.strokeStyle = 'rgba(10,6,14,.85)'; x.strokeText(txt, 128, 34);
+      x.fillStyle = col; x.fillText(txt, 128, 34);
+      const t = texFromCanvas(c); t.magFilter = t.minFilter = THREE.LinearFilter;
+      return t;
+    };
+    const flat = (geo, tex, op = 1) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: op, depthWrite: false, fog: false }));
+      m.rotation.x = -Math.PI / 2; m.renderOrder = 1;
+      return m;
+    };
+    const cell = new THREE.PlaneGeometry(1.75, 1.85);
+    const label = new THREE.PlaneGeometry(2.3, 0.58);
+    const yaw = Math.atan2(CAM.pos.x - CAM.look.x, CAM.pos.z - CAM.look.z); // le scritte si leggono dalla camera
+    for (const [side, col] of [['hero', '#ffd27a'], ['enemy', '#ff6a5a']]) {
+      const tex = [cellTex(col, true), cellTex(col, false)];
+      for (const row of [0, 1]) {
+        for (let lane = 0; lane < 3; lane++) {
+          const p = this.unitPos({ side, row, lane });
+          const m = flat(cell, tex[row]);
+          m.position.set(p.x, 0.02, p.z);
+          this.env.add(m);
+        }
+        const p = this.unitPos({ side, row, lane: 2 });
+        const l = flat(label, labelTex(row ? 'RETRO' : 'FRONTE', row ? '#d8ccb8' : col), row ? 0.75 : 1);
+        l.rotation.set(-Math.PI / 2, 0, yaw);
+        l.position.set(p.x, 0.03, p.z + 1.35);
+        this.env.add(l);
+      }
+    }
+  }
+
   unitPos(u) {
     const side = u.side === 'hero' ? 1 : -1;
     const big = u.boss ? 1.0 : 0;
@@ -160,6 +208,7 @@ export class BattleView {
     if (!c) return;
     const key = c.id;
     if (key !== this.combatKey) this.reset(state, key);
+    else if (c.bg !== this.envBg) this.buildEnv(c.bg, state.act); // il Master ha cambiato il terreno della battaglia
     for (const u of c.units) {
       let e = this.units.get(u.id);
       if (!e) e = this.addUnit(u, state);

@@ -88,3 +88,10 @@ export const BONDS = {
   amanti: { name: 'Amanti', icon: '❤', desc: 'Concerto potenziato, +10% cure ricevute dal partner.' },
   rivali: { name: 'Rivali', icon: '⚡', desc: 'Concerto disponibile, +5% critico se combattono insieme.' },
 };
+
+// Agganci personali (come in D&D: ideale, legame, difetto): il Master li usa per costruire scene e dare Ispirazione
+export const HOOKS = {
+  ideale: ['Riaccendere il sole, a ogni costo', 'Nessuno deve morire da solo nel buio', 'La libertà vale più della luce', 'La conoscenza salverà Vael', 'Proteggere chi non può farlo', 'Onorare i morti della propria famiglia'],
+  legame: ['Cerca una sorella sparita nella palude', 'Ha un debito con la Fratellanza del Sale', 'Porta le ceneri del suo maestro', 'Ha giurato fedeltà all\'Ordine della Lanterna', 'Il suo villaggio è stato bruciato dall\'Eclisse', 'Custodisce una lettera che non ha mai aperto'],
+  difetto: ['Non sa dire di no a una scommessa', 'Mente quando ha paura', 'Si fida troppo degli sconosciuti', 'Odia la Corte delle Falene più di ogni cosa', 'Beve per dimenticare', 'Non chiede mai aiuto'],
+};

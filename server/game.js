@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import { RNG } from './rng.js';
 import { generateMap, generateTutorialMap, reveal, findPath } from './mapgen.js';
-import { startCombat, heroAction, availableActions, syncHeroes } from './combat.js';
+import { startCombat, heroAction, availableActions, syncHeroes, masterEnemyAction } from './combat.js';
 import { writeSave, listSaves, readSave, readLegends, addLegends } from './save.js';
 import { CLASSES } from '../shared/data/classes.js';
 import { ITEMS, AFFIXES, RARITY } from '../shared/data/items.js';
@@ -13,11 +13,15 @@ import { newAbyss, nextFloor, chooseDoor, enterRoom, abyssDefeat } from './abyss
 import { TUTORIAL_STORY, TUTORIAL_EVENTS, TUTORIAL_HEROES, TUTORIAL_ENDING } from '../shared/data/tutorial.js';
 import { MYTHIC, BIOMES, ACTS, FACTIONS } from '../shared/data/mythic.js';
 import { heroDerived, checkBonus, xpToNext, MAX_LEVEL, MAX_HEROES, SLOTS, hkey, STAT_NAMES, itemPrice, JOURNEY, hexDist } from '../shared/rules.js';
+import { isMaster, masterSetup, masterDawn, masterPlay, masterDiscard, masterView, masterSay, masterCanAct, masterArm, masterPass, triggerTrap,
+  masterCheck, masterAdv, masterInspire, useInspiration, xCard, masterClock, masterReward, masterSecret, masterNotes, masterRecap, spotTraps, trapHints } from './master.js';
+import { HOOKS } from '../shared/data/heroes.js';
+import { MASTER } from '../shared/data/master.js';
 
 const PLAYER_COLORS = ['#ffb547', '#7fd4ff', '#b58bff', '#7dff9a', '#ff7a8a', '#e8e0c8'];
-const allEvents = (id) => EVENTS[id] || STORY_EVENTS[id] || TUTORIAL_EVENTS[id];
+const allEvents = (id, s) => EVENTS[id] || STORY_EVENTS[id] || TUTORIAL_EVENTS[id] || (s?.customEvent?.id === id ? s.customEvent : null);
 export const MODES = ['local', 'online'];
-export const GOALS = ['campaign', 'abyss'];
+export const GOALS = ['campaign', 'abyss', 'master'];
 
 export class Game {
   constructor(onChange) {
@@ -32,7 +36,7 @@ export class Game {
   }
 
   lobbyState() {
-    return { phase: 'lobby', heroes: [], log: [], seq: 0, version: 1, mode: this.mode, goal: this.goal };
+    return { phase: 'lobby', heroes: [], log: [], seq: 0, version: 1, mode: this.mode, goal: this.goal, master: null };
   }
 
   // ---------------- utilità ----------------
@@ -53,6 +57,8 @@ export class Game {
   chron(text) { (this.s.chronicle ||= []).push({ act: this.s.act, text }); }
   host() { return Object.values(this.players).find((p) => p.isHost); }
   connected() { return Object.values(this.players).filter((p) => p.connected); }
+  // chi vota: tutti i giocatori connessi tranne il Master, che racconta e non sceglie per il gruppo
+  voters() { return this.connected().filter((p) => p.id !== this.s.master?.pid); }
   hero(id) { return this.s.heroes.find((h) => h.id === id); }
   aliveHeroes() { return this.s.heroes.filter((h) => h.alive); }
   canControl(player, hero) {
@@ -165,11 +171,12 @@ export class Game {
     if (!CLASSES[cls]) throw 'Classe sconosciuta';
     const id = 'H' + crypto.randomBytes(3).toString('hex');
     const traits = this.rng.shuffle(Object.keys(TRAITS)).slice(0, 2);
+    const hooks = this.rollHooks();
     const h = {
       id, owner: owner.id, ownerName: owner.name, name: (name || 'Senza Nome').slice(0, 18), cls, sub: null, job: null,
       level: 1, xp: 0, hp: 1, mp: 1, alive: true, bonusStats: {}, equip: {}, talents: [], traits, transforms: [], bonds: {},
       age: this.rng.int(19, 34), look: cleanLook({ skin, hair, ...(look || {}) }),
-      pendingTalents: [], pendingSub: false, row: CLASSES[cls].row, legend: false, kills: 0,
+      pendingTalents: [], pendingSub: false, row: CLASSES[cls].row, legend: false, kills: 0, hooks, inspired: false,
     };
     if (legend) {
       const L = readLegends().find((x) => x.id === legend);
@@ -186,6 +193,8 @@ export class Game {
     h.hp = d.maxHp; h.mp = d.maxMp;
     return h;
   }
+
+  rollHooks() { return Object.fromEntries(Object.entries(HOOKS).map(([k, list]) => [k, this.rng.pick(list)])); }
 
   // ---------------- campagna ----------------
   newCampaign({ tutorial = false } = {}) {
@@ -229,6 +238,7 @@ export class Game {
       case 'create_hero': {
         if (s.phase !== 'lobby') throw 'La partita è già iniziata';
         if (s.heroes.length >= MAX_HEROES) throw 'Il gruppo è al completo (4 eroi)';
+        if (isMaster(this, player)) throw 'Il Master non guida eroi';
         if (a.legend && s.heroes.some((h) => h.legendId === a.legend)) throw 'Leggenda già nel gruppo';
         const h = this.newHero(player, a);
         if (a.legend) h.legendId = a.legend;
@@ -249,6 +259,7 @@ export class Game {
         if (!h || h.owner !== player.id) throw 'Non puoi';
         if (h.legend) throw 'Le leggende non cambiano';
         h.traits = this.rng.shuffle(Object.keys(TRAITS)).slice(0, 2);
+        h.hooks = this.rollHooks();
         const d = heroDerived(h, null); h.hp = d.maxHp; h.mp = d.maxMp;
         break;
       }
@@ -256,6 +267,7 @@ export class Game {
         hostOnly();
         const h = this.hero(a.heroId), p = this.players[a.playerId];
         if (!h || !p) throw 'Dati non validi';
+        if (isMaster(this, p)) throw 'Il Master non guida eroi';
         h.owner = p.id; h.ownerName = p.name;
         this.log(`${h.name} ora è guidato da ${p.name}.`, 'sys');
         break;
@@ -274,6 +286,9 @@ export class Game {
         if (!MODES.includes(a.mode)) throw 'Modalità sconosciuta';
         this.mode = s.mode = a.mode;
         if (a.goal) { if (!GOALS.includes(a.goal)) throw 'Modalità sconosciuta'; this.goal = s.goal = a.goal; }
+        // il Master gioca con altre persone: la modalità è sempre online
+        if (s.goal === 'master' && a.mode === 'local') throw 'Con il Master si gioca in una stanza online';
+        if (s.goal !== 'master') s.master = null;
         if (a.mode === 'local') {
           // in locale tutti gli eroi sono guidati da chi sta al PC
           for (const h of s.heroes) { h.owner = player.id; h.ownerName = player.name; }
@@ -286,8 +301,44 @@ export class Game {
         if (s.phase !== 'lobby') throw 'Solo nella lobby';
         if (!GOALS.includes(a.goal)) throw 'Modalità sconosciuta';
         this.goal = s.goal = a.goal;
+        if (a.goal === 'master') this.mode = s.mode = 'online';
+        else s.master = null;
         break;
       }
+      // ---- Master ----
+      case 'master_claim': {
+        if (s.goal !== 'master') throw 'Questa partita non ha un Master';
+        const cur = s.master && this.players[s.master.pid];
+        if (cur && cur.connected && cur.id !== player.id) throw `Il Master è già ${cur.name}: uno solo per stanza`;
+        if (s.heroes.some((h) => h.owner === player.id)) throw 'Il Master non guida eroi: rimuovi o cedi prima i tuoi';
+        s.master = { ...(s.master || {}), pid: player.id, name: player.name };
+        this.log(`🎭 ${player.name} è il Master.`, 'master');
+        break;
+      }
+      case 'master_release': {
+        if (!s.master) throw 'Nessun Master';
+        if (!isMaster(this, player) && !player.isHost) throw 'Non puoi';
+        if (s.phase !== 'lobby') throw 'Durante la partita il Master resta al tavolo';
+        this.log(`🎭 ${s.master.name} lascia il ruolo di Master.`, 'sys');
+        s.master = null;
+        break;
+      }
+      case 'master_play': masterPlay(this, player, a); break;
+      case 'master_enemy': if (!isMaster(this, player)) throw 'Solo il Master comanda i nemici'; masterEnemyAction(this, a); break;
+      case 'master_say': masterSay(this, player, a); break;
+      case 'master_arm': masterArm(this, player, a); break;
+      case 'master_pass': masterPass(this, player); break;
+      case 'master_check': masterCheck(this, player, a); break;
+      case 'master_adv': masterAdv(this, player, a); break;
+      case 'master_inspire': masterInspire(this, player, a); break;
+      case 'use_inspiration': useInspiration(this, player, a); break;
+      case 'x_card': xCard(this, player); break;
+      case 'master_clock': masterClock(this, player, a); break;
+      case 'master_reward': masterReward(this, player, a); break;
+      case 'master_secret': masterSecret(this, player, a); break;
+      case 'master_notes': masterNotes(this, player, a); break;
+      case 'master_recap': masterRecap(this, player, a); break;
+      case 'master_discard': masterDiscard(this, player, a); break;
       case 'start_tutorial': {
         hostOnly();
         if (s.phase !== 'lobby' && s.phase !== 'ending' && s.phase !== 'gameover') throw 'Chiudi prima la partita in corso';
@@ -302,7 +353,14 @@ export class Game {
         hostOnly();
         if (s.phase !== 'lobby') throw 'Già iniziata';
         if (!s.heroes.length) throw 'Crea almeno un eroe';
-        if (s.goal === 'abyss') newAbyss(this);
+        if (s.goal === 'master') {
+          const m = s.master && this.players[s.master.pid];
+          if (!m || !m.connected) throw 'Serve un Master: un giocatore deve scegliere «Diventa Master»';
+          if (s.heroes.some((h) => h.owner === m.id)) throw 'Il Master non può guidare eroi';
+          this.newCampaign();
+          masterSetup(this);
+          this.openMasterTurn('dawn');
+        } else if (s.goal === 'abyss') newAbyss(this);
         else this.newCampaign();
         break;
       }
@@ -321,8 +379,10 @@ export class Game {
         hostOnly();
         this.clearTimers();
         const heroes = s.phase === 'gameover' || s.phase === 'ending' ? [] : [];
+        const keepMaster = s.goal === 'master' && s.master ? { pid: s.master.pid, name: s.master.name } : null;
         this.s = this.lobbyState();
         this.s.heroes = heroes;
+        this.s.master = keepMaster;
         this.log('Ritorno alla lobby.', 'sys');
         break;
       }
@@ -395,6 +455,8 @@ export class Game {
     if (s.phase !== 'lobby' && s.phase !== 'gameover' && s.phase !== 'ending' && s.threat >= 100) this.gameOver('La Cenere Marea ha sommerso Vael.');
     // Abisso: finita una stanza (battaglia, bottega, prova, fonte) si scende al piano successivo
     if (this.s.endless && this.s.phase === 'map') nextFloor(this);
+    // il Master ha giocato la sua carta di reazione e la scena è finita: tocca al prossimo eroe
+    if (this.s.phase === 'map' && this.s.travel?.stage === 'master' && this.s.travel.masterUsed) this.endMasterTurn();
     this.changed();
   }
 
@@ -501,13 +563,15 @@ export class Game {
     let steps = 3, note = '';
     if (die.assign === 'passi') { steps = v + 4; note = `${h.name} si mette in cammino`; }
     if (die.assign === 'foraggio') { const r = v >= 5 ? 3 : v >= 3 ? 2 : 1; s.rations += r; note = `${h.name} raccoglie ${r} razioni`; }
-    if (die.assign === 'vedetta') { t.vedetta += v; if (v >= 5) { t.wide = true; reveal(s.map, h.pos.q, h.pos.r, 3); } note = `${h.name} fa la guardia (${v})`; }
+    if (die.assign === 'vedetta') { t.vedetta += v; if (v >= 5) { t.wide = true; reveal(s.map, h.pos.q, h.pos.r, 3); } note = `${h.name} fa la guardia (${v})`; if (s.master) spotTraps(this, h, v); }
     if (die.assign === 'ricerca') {
       if (tile.searched) note = `${h.name} non trova altro qui`;
       else if (v >= 5) { const it = this.randomLoot('any'); s.bag.push(it); note = `${h.name} trova: ${this.itemLabel(it)}`; tile.searched = true; }
       else if (v >= 3) { const g = this.rng.int(6, 15) * s.act; s.gold += g; note = `${h.name} trova ${g} oro`; tile.searched = true; }
       else note = `${h.name} non trova nulla`;
     }
+    const mod = s.stepMods?.[h.id];
+    if (mod) { steps = Math.max(0, steps + mod); delete s.stepMods[h.id]; note += mod > 0 ? ` (+${mod} dal Master)` : ` (${mod} dal Master)`; }
     t.steps = steps; t.stage = 'move';
     this.log(`${note}. Passi: ${steps}.`, 'info');
   }
@@ -526,12 +590,14 @@ export class Game {
       const tile = s.map.tiles[hkey(step.q, step.r)];
       tile.vis = true;
       reveal(s.map, step.q, step.r, t.wide ? 3 : 2);
+      if (s.master && triggerTrap(this, h, step.q, step.r)) return;
+      if (s.master) trapHints(this, h);
       if (tile.poi && !tile.poi.done) {
         if (this.triggerPoi(tile)) return;
       }
       // incontri casuali (stile JRPG): combattono gli eroi vicini
       const bd = BIOMES[tile.b];
-      if (bd.danger && !tile.poi && !s.tutorial) {
+      if (bd.danger && !tile.poi && !s.tutorial && !s.master) {
         // ogni eroe cammina da solo: la probabilità si divide tra gli eroi, così gli incontri restano quelli di un gruppo unito
         const p = Math.max(2, ((bd.danger + s.threat / 5 + (tile.cor ? 12 : 0)) * 0.3 - t.vedetta * 1.2)) / 100 / Math.max(1, this.aliveHeroes().length);
         if (this.rng.chance(p)) {
@@ -546,12 +612,18 @@ export class Game {
   // 5) fine del turno: tocca al prossimo eroe; dopo l'ultimo cala la notte
   endTurn(player) {
     this.requireTravel();
+    if (this.s.travel.stage === 'master' || this.s.travel.stage === 'dawn') {
+      if (!isMaster(this, player) && !player.isHost) throw 'Tocca al Master';
+      return this.endMasterTurn();
+    }
     const h = this.activeHero();
     if (h && h.alive && !this.canControl(player, h) && !player.isHost) throw `È il turno di ${h.name}`;
     this.advanceTurn();
   }
   advanceTurn() {
     const s = this.s, t = s.travel;
+    // modalità Master: finito il turno di un eroe, il Master può reagire con una carta
+    if (s.master && t.stage !== 'master' && this.openMasterTurn('master')) return;
     if (t.order[t.cur]) t.done.push(t.order[t.cur]);
     do { t.cur++; } while (t.cur < t.order.length && !this.hero(t.order[t.cur])?.alive);
     if (t.cur >= t.order.length) return this.nightfall();
@@ -583,7 +655,9 @@ export class Game {
     if (!alive.length || s.threat >= 100) return;
     this.log(`Giorno ${s.day}: apre il cammino ${this.activeHero().name}, il più rapido.`, 'info');
     if (s.day % 5 === 0) this.autosave();
-    if (s.tutorial) return;
+    // con il Master non ci sono agguati notturni casuali: i combattimenti li propone lui
+    if (s.master) { masterDawn(this); s.master.inspToday = 0; this.openMasterTurn('dawn'); }
+    if (s.tutorial || s.master) return;
     // agguato notturno: colpisce l'eroe nella posizione più esposta
     const exposed = alive.map((h) => {
       const tile = s.map.tiles[hkey(h.pos.q, h.pos.r)];
@@ -597,6 +671,37 @@ export class Game {
       startCombat(this, 'random', { ambush: true });
     }
   }
+  // ---- turno del Master (modalità Master) ----
+  // stage 'master' = reazione dopo un eroe (una carta); 'dawn' = alba (Terreno, Imprevisti, trappole)
+  openMasterTurn(stage) {
+    const s = this.s, t = s.travel;
+    if (!s.master || !masterCanAct(this)) return false;
+    t.stage = stage;
+    t.masterFor = stage === 'master' ? t.order[t.cur] : null;
+    t.masterUsed = false;
+    t.masterMs = stage === 'dawn' ? MASTER.dawnMs : MASTER.reactMs;
+    t.masterKey = this.mkey = (this.mkey || 0) + 1;
+    this.log(stage === 'dawn' ? '🎭 L\'alba è del Master: prepara la giornata.' : `🎭 Tocca al Master: reagisce al cammino di ${this.hero(t.masterFor)?.name || 'un eroe'}.`, 'master');
+    this.armMasterTimer();
+    return true;
+  }
+  // se il Master non decide in tempo, passa da solo (la partita non resta mai ferma)
+  armMasterTimer() {
+    const t = this.s.travel, key = t.masterKey;
+    this.timer(() => {
+      const tt = this.s.travel;
+      if (tt?.masterKey !== key || (tt.stage !== 'master' && tt.stage !== 'dawn') || this.s.phase !== 'map' || tt.masterUsed) return;
+      this.log('🎭 Il tempo del Master è scaduto.', 'master');
+      this.endMasterTurn();
+      this.changed();
+    }, t.masterMs || MASTER.reactMs);
+  }
+  endMasterTurn() {
+    const t = this.s.travel;
+    if (t.stage === 'dawn') { t.stage = 'roll'; this.syncFocus(); return; }
+    if (t.stage === 'master') this.advanceTurn();
+  }
+
   spreadCorruption() {
     const s = this.s;
     const tiles = Object.values(s.map.tiles).filter((t) => !BIOMES[t.b].blocked);
@@ -649,12 +754,14 @@ export class Game {
   }
 
   // ---------------- eventi ----------------
-  startEvent(id, tile) {
-    const s = this.s, ev = allEvents(id);
+  startEvent(id, tile, at = null) {
+    const s = this.s, ev = allEvents(id, this.s);
     if (!ev) throw 'Evento sconosciuto ' + id;
     const act = this.activeHero();
-    const present = tile ? this.heroesNear(tile, 2).map((h) => h.id) : this.aliveHeroes().map((h) => h.id);
-    const subject = (tile && act?.alive ? act : null) || this.rng.pick(this.aliveHeroes()) || s.heroes[0];
+    // at = eroe scelto dal Master: partecipano lui e i compagni entro 2 caselle
+    const where = tile || at?.pos;
+    const present = where ? this.heroesNear(where, 2).map((h) => h.id) : this.aliveHeroes().map((h) => h.id);
+    const subject = (at?.alive ? at : null) || (tile && act?.alive ? act : null) || this.rng.pick(this.aliveHeroes()) || s.heroes[0];
     if (!present.includes(subject.id)) present.push(subject.id);
     s.event = {
       present,
@@ -684,13 +791,14 @@ export class Game {
     if (!Number.isInteger(idx) || idx < 0 || idx >= v.n) throw 'Scelta non valida';
     if (v.kind === 'event' && s.event.opts[idx].locked) throw s.event.opts[idx].locked;
     if (v.kind === 'mythic' && !s.mythicOpts[idx].ok) throw 'Sentiero non disponibile';
+    if (isMaster(this, player)) throw 'Il Master non vota: decide il gruppo';
     v.votes[player.id] = idx;
     this.tryResolveVote();
   }
   tryResolveVote() {
     const v = this.s.vote;
     if (!v) return;
-    const voters = this.connected();
+    const voters = this.voters();
     if (voters.length && voters.every((p) => p.id in v.votes)) this.resolveVote(false);
   }
   resolveVote(force) {
@@ -715,7 +823,7 @@ export class Game {
     else if (v.kind === 'door') chooseDoor(this, choice);
   }
   chooseOption(idx) {
-    const s = this.s, e = s.event, def = allEvents(e.id).opts[idx];
+    const s = this.s, e = s.event, def = allEvents(e.id, s).opts[idx];
     e.chosen = idx;
     this.log(`Il gruppo sceglie: «${e.opts[idx].text}»`, 'event');
     if (def.check) {
@@ -738,15 +846,19 @@ export class Game {
   doRoll(h) {
     const s = this.s, e = s.event;
     let nat = this.rng.d(20);
+    // vantaggio/svantaggio (Master) e Ispirazione (dell'eroe che tira): si compensano come in D&D
+    const adv = Math.sign((e.adv || 0) + (e.insp === h.id ? 1 : 0));
+    let dice = null;
+    if (adv) { const b = this.rng.d(20); dice = [nat, b]; nat = adv > 0 ? Math.max(nat, b) : Math.min(nat, b); }
     // nel tutorial il primo tiro fallisce e il ritiro riesce, per mostrare le Scintille del Fato
     if (s.tutorial && !s.flags.tut_rig) { nat = 3; s.flags.tut_rig = 1; }
     else if (s.tutorial && s.flags.tut_rig === 1 && e.roll?.heroId === h.id) { nat = Math.max(nat, 16); s.flags.tut_rig = 2; }
     const bonus = checkBonus(h, e.check.stat, s);
     const total = nat + bonus;
     const success = nat === 20 || (nat !== 1 && total >= e.check.dc);
-    e.roll = { heroId: h.id, name: h.name, nat, bonus, total, dc: e.check.dc, stat: e.check.stat, success, id: ++s.rollSeq, rerolls: (e.roll?.rerolls || 0) };
+    e.roll = { heroId: h.id, name: h.name, nat, bonus, total, dc: e.check.dc, stat: e.check.stat, success, id: ++s.rollSeq, rerolls: (e.roll?.rerolls || 0), adv, dice };
     e.stage = 'rolled';
-    this.log(`🎲 ${h.name} tira ${STAT_NAMES[e.check.stat]}: ${nat} ${bonus >= 0 ? '+' : '−'} ${Math.abs(bonus)} = ${total} contro CD ${e.check.dc} — ${success ? 'SUCCESSO' : 'FALLIMENTO'}${nat === 20 ? ' (critico!)' : nat === 1 ? ' (disastro!)' : ''}`, success ? 'good' : 'bad');
+    this.log(`🎲 ${h.name} tira ${STAT_NAMES[e.check.stat]}: ${nat} ${bonus >= 0 ? '+' : '−'} ${Math.abs(bonus)} = ${total} contro CD ${e.check.dc}${dice ? ` (${adv > 0 ? 'vantaggio' : 'svantaggio'}: ${dice.join(' e ')})` : ''} — ${success ? 'SUCCESSO' : 'FALLIMENTO'}${nat === 20 ? ' (critico!)' : nat === 1 ? ' (disastro!)' : ''}`, success ? 'good' : 'bad');
   }
   reroll() {
     const s = this.s, e = s.event;
@@ -762,7 +874,7 @@ export class Game {
   acceptRoll() {
     const s = this.s, e = s.event;
     if (s.phase !== 'event' || e.stage !== 'rolled') throw 'Nessun tiro da accettare';
-    const def = allEvents(e.id).opts[e.chosen];
+    const def = allEvents(e.id, s).opts[e.chosen];
     const h = this.hero(e.roll.heroId);
     const out = e.roll.success ? def.ok : def.ko;
     this.finishOption(out.text, out.fx || [], h, e.roll.success);
@@ -876,6 +988,7 @@ export class Game {
           break;
         }
         case 'chron': this.chron(v); break;
+        case 'inspire': for (const h of who('roller')) if (!h.inspired) { h.inspired = true; out.gains.push(`${h.name} riceve l'Ispirazione`); } break;
       }
     }
     for (const g of out.gains) this.log('  · ' + g, 'gain');
@@ -1157,7 +1270,13 @@ export class Game {
       h.owner = p ? p.id : host.id;
     }
     for (const h of st.heroes) h.pos ||= { ...(st.party || st.map?.start || { q: 0, r: 0 }) };
+    if (st.master) {
+      // il Master torna al suo posto se è connesso con lo stesso nome
+      const mp = Object.values(this.players).find((x) => x.name === st.master.name && x.connected);
+      st.master.pid = mp ? mp.id : null;
+    }
     if (st.map && !st.endless && !st.travel?.order) { st.travel = this.newDayTravel(st.travel); this.syncFocus(); }
+    if (st.master && (st.travel?.stage === 'master' || st.travel?.stage === 'dawn')) this.armMasterTimer();
     if (st.endless && st.phase === 'map') nextFloor(this);
     else if (st.endless && st.phase === 'abyss' && st.endless.entering != null) enterRoom(this);
     if (this.s.vote) this.tryResolveVote();
@@ -1167,9 +1286,10 @@ export class Game {
   legends() { return readLegends(); }
 
   // ---------------- vista per i client ----------------
-  view() {
+  view(pid) {
     const s = this.s;
     const v = { ...s };
+    if (s.master) v.master = masterView(this, pid);
     if (s.combat && s.combat.phase === 'fight') {
       const u = s.combat.units.find((x) => x.id === s.combat.active);
       v.combat = { ...s.combat, avail: u && u.side === 'hero' ? availableActions(this, u) : null };
