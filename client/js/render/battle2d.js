@@ -1,12 +1,11 @@
 // Battaglia laterale 2D in stile JRPG 16-bit: tela a bassa risoluzione ingrandita a pixel interi,
 // fondale dipinto con retinatura, sprite a fotogrammi, effetti a pixel e transizione a mosaico.
 import { THREE } from './engine.js';
-import { decor, shade, mix } from './pixel.js';
 import { heroDef, enemyDef, poseFor, drawRig2D, ANIM_DUR, attackKeys } from './rig.js';
 import { renderHero, heroPoses, HERO_KEYS, frameFor } from './pix3d.js';
-import { BIOMES, ACTS } from '/shared/data/mythic.js';
 import { ENEMIES } from '/shared/data/enemies.js';
 import { ELEMENTS, STATUSES } from '/shared/rules.js';
+import { buildBackdrop, drawBackdropAnim } from './battlebg.js';
 
 const ELCOL = { fuoco: '#ff7a2f', gelo: '#7fd4ff', fulmine: '#ffe45c', luce: '#fff2b0', ombra: '#a77bff', taglio: '#ffffff', punta: '#ffffff', botta: '#e8d8b8' };
 const ELFX = { fuoco: 'fire', gelo: 'ice', fulmine: 'thunder', luce: 'light', ombra: 'shadow', taglio: 'slash', punta: 'pierce', botta: 'blunt' };
@@ -16,7 +15,6 @@ const TAU = Math.PI * 2;
 
 const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 const toHex = (c) => (c.startsWith('#') ? c : '#' + c.match(/\d+/g).slice(0, 3).map((v) => (+v).toString(16).padStart(2, '0')).join(''));
-const sh = (c, f) => toHex(shade(toHex(c), f));
 
 // ---------- fotogrammi disegnati dalle marionette ----------
 // Ogni animazione viene «cotta» in pochi fotogrammi netti, alla risoluzione nativa dei pixel:
@@ -160,6 +158,7 @@ export class BattleView {
     this.targets = new Set();
     this.onUnitClick = null;
     this.flashA = 0; this.flashCol = '#ffffff'; this.shakeT = 0; this.mosaicT = 0; this.hitStop = 0;
+    this.resetFx();
     this._active = false;
     this.cv.addEventListener('click', (e) => { const id = this.pickUnit(e.clientX, e.clientY); if (id) this.onUnitClick?.(id); });
     this.cv.addEventListener('pointermove', (e) => { this.hoverId = this.pickUnit(e.clientX, e.clientY); this.cv.style.cursor = this.hoverId && this.targets.has(this.hoverId) ? 'pointer' : ''; });
@@ -186,76 +185,12 @@ export class BattleView {
   // ---------- fondale ----------
   buildBg(biome, act) {
     this.envBg = biome;
-    const W = this.W, H = this.H;
-    const bd = BIOMES[biome] && !BIOMES[biome].blocked ? BIOMES[biome] : BIOMES.prato;
-    const A = ACTS[act] || ACTS[1];
-    const c = this.bg || (this.bg = document.createElement('canvas'));
-    c.width = W; c.height = H;
-    const x = c.getContext('2d');
-    x.imageSmoothingEnabled = false;
-    const hz = Math.round(H * 0.31); this.horizon = hz;
-    const img = x.createImageData(W, H), d = img.data;
-    const put = (X, Y, rgb) => { const i = (Y * W + X) * 4; d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255; };
-    // palette a gradini retinati (cielo e terreno), come i fondali a 16 bit
-    const ramp = (stops, n) => { const out = []; for (let i = 0; i < n; i++) { const f = (i / (n - 1)) * (stops.length - 1); const k = Math.min(stops.length - 2, Math.floor(f)); out.push(hexRgb(mix(stops[k], stops[k + 1], f - k))); } return out; };
-    const sky = ramp([A.sky[0], A.sky[0], A.sky[1], A.sky[2]], 9);
-    for (let Y = 0; Y < hz; Y++) {
-      const v = (Y / hz) * (sky.length - 1);
-      for (let X = 0; X < W; X++) put(X, Y, sky[Math.min(sky.length - 1, Math.floor(v + BAYER[(Y & 3) * 4 + (X & 3)]))]);
-    }
-    const top = bd.top;
-    const ground = ramp([mix(top[1], A.fog, 0.55), mix(top[1], A.fog, 0.2), top[0], top[2], sh(top[2], -0.35)], 8);
-    let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const lite = hexRgb(top[3]), dark = hexRgb(sh(top[2], -0.3));
-    for (let Y = hz; Y < H; Y++) {
-      const depth = (Y - hz) / (H - hz);
-      const v = Math.pow(depth, 0.8) * (ground.length - 1);
-      for (let X = 0; X < W; X++) put(X, Y, ground[Math.min(ground.length - 1, Math.floor(v + BAYER[(Y & 3) * 4 + (X & 3)]))]);
-    }
-    x.putImageData(img, 0, 0);
-    // solchi in prospettiva e ciuffi: più radi e più grandi verso chi guarda
-    for (let i = 1; i < 14; i++) {
-      const Y = Math.round(hz + (H - hz) * Math.pow(i / 14, 1.9));
-      x.fillStyle = sh(top[2], -0.18); x.globalAlpha = 0.5;
-      for (let X = (i * 3) % 4; X < W; X += 2) x.fillRect(X, Y, 1, 1);
-    }
-    x.globalAlpha = 1;
-    for (let k = 0; k < W * 1.4; k++) {
-      const depth = Math.pow(rnd(), 0.7);
-      const Y = Math.round(hz + 2 + depth * (H - hz - 2));
-      const X = Math.floor(rnd() * W);
-      const s = 1 + Math.floor(depth * 2.5);
-      x.fillStyle = `rgb(${(rnd() < 0.5 ? lite : dark).join(',')})`;
-      x.fillRect(X, Y, s, 1);
-      if (s > 1 && rnd() < 0.5) x.fillRect(X + 1, Y - 1, 1, 1);
-    }
-    // frammento di sole e montagne lontane su due piani
-    const sun = decor('sunshard');
-    x.drawImage(sun, Math.round(W * 0.1), Math.round(hz * 0.18));
-    for (let layer = 0; layer < 2; layer++) {
-      x.fillStyle = mix(A.sky[0], layer ? mix(top[0], A.fog, 0.6) : A.sky[1], layer ? 0.75 : 0.35);
-      for (let X = 0; X < W; X++) {
-        const y = hz - (layer ? 10 : 22) - Math.sin(X * (layer ? 0.045 : 0.021) + layer * 2) * (layer ? 5 : 9) - Math.abs(Math.sin(X * (layer ? 0.11 : 0.063))) * (layer ? 4 : 7);
-        x.fillRect(X, Math.round(y), 1, hz - Math.round(y));
-      }
-    }
-    // fila di decorazioni all'orizzonte, velate dalla foschia
-    const kinds = bd.decor.length ? bd.decor : ['rock', 'bush'];
-    const tintTo = (src, col, a) => { const t = document.createElement('canvas'); t.width = src.width; t.height = src.height; const tx = t.getContext('2d'); tx.drawImage(src, 0, 0); tx.globalCompositeOperation = 'source-atop'; tx.globalAlpha = a; tx.fillStyle = col; tx.fillRect(0, 0, t.width, t.height); return t; };
-    for (let X = Math.floor(rnd() * 20); X < W + 10; X += 26 + Math.floor(rnd() * 48)) {
-      const sp = tintTo(decor(kinds[Math.floor(rnd() * kinds.length)], Math.floor(rnd() * 3)), A.fog, 0.45);
-      x.drawImage(sp, X - Math.round(sp.width / 2), hz + 3 - sp.height + Math.floor(rnd() * 3));
-    }
-    // due quinte in primo piano ai lati
-    for (const [X, flip] of [[-6, false], [W + 6, true]]) {
-      const sp = tintTo(decor(kinds[Math.floor(rnd() * kinds.length)], 1), '#000000', 0.35);
-      x.save(); x.translate(X, 0); if (flip) x.scale(-1, 1);
-      x.drawImage(sp, -Math.round(sp.width / 3), Math.round(H * 0.44) - sp.height);
-      x.restore();
-    }
-    // braci che salgono nel crepuscolo
-    this.embers = Array.from({ length: Math.round(W / 9) }, () => ({ x: rnd() * W, y: rnd() * H, v: 4 + rnd() * 8, p: rnd() * 6 }));
-    this.emberCol = A.sky[2];
+    // fondale dettagliato e strati animati (sole spezzato, nuvole, nebbia): vedi battlebg.js
+    this.scene = buildBackdrop(this.W, this.H, biome, act);
+    this.bg = this.scene.bg;
+    this.horizon = this.scene.horizon;
+    this.embers = this.scene.embers;
+    this.emberCol = this.scene.emberCol;
   }
 
   // ---------- disposizione ----------
@@ -393,6 +328,7 @@ export class BattleView {
     for (const e of this.units.values()) e.label.remove();
     this.units.clear();
     this.fx = []; this.parts = []; this.projs = [];
+    this.resetFx();
     this.combatKey = key;
     this.state = state;
     this.lastSeq = state.combat.last?.seq ?? -1;
@@ -433,7 +369,21 @@ export class BattleView {
   }
 
   // ---------- effetti ----------
+  resetFx() {
+    this.lights = [];      // luci di questo fotogramma, registrate dagli effetti e disegnate in somma
+    this.dimA = 0; this.dimTo = 0; this.dimHold = 0; // la scena si scurisce durante le magie
+    this.impactT = 0;      // fotogrammi d'impatto a silhouette
+    this.punch = null;     // zoom della visuale verso il bersaglio
+  }
   flash(col = '#ffffff', a = 0.6) { this.flashCol = col; this.flashA = Math.max(this.flashA, a); }
+  // luce a bande (sfumatura a gradini, come gli aloni dei giochi 16-bit)
+  light(x, y, r, col, a = 0.5) { if (r > 1 && a > 0.01) this.lights.push({ x, y, r, col, a }); }
+  dim(a, hold) { this.dimTo = Math.max(this.dimTo, a); this.dimHold = Math.max(this.dimHold, hold); }
+  // colpo forte: due fotogrammi a silhouette e zoom verso il bersaglio
+  impact(c, big) {
+    if (big) { this.impactT = 0.11; this.hitStop = Math.max(this.hitStop, 0.16); }
+    this.punch = { x: c.x, y: c.y, amp: big ? 0.1 : 0.035, t: 0, dur: big ? 0.4 : 0.22 };
+  }
   center(e) { return { x: e.x, y: e.y - e.box.h * 0.5 }; }
   spark(x, y, col, n = 10, sp = 40, up = 0, life = 0.5, size = 1) {
     for (let i = 0; i < n; i++) {
@@ -507,6 +457,9 @@ export class BattleView {
       });
       impact = 560;
     }
+    // magie, evocazioni e Concerti: la scena si scurisce e restano solo le luci degli incantesimi
+    const magic = !phys && ['mag', 'heal', 'buff'].includes(last.kind);
+    if (last.summon) this.dim(0.6, 1.8); else if (last.concert) this.dim(0.45, 1.4); else if (magic) this.dim(0.32, (impact + 500) / 1000);
     if (last.aoe === 'row' || last.aoe === 'all') setTimeout(() => { this.shakeT = 0.3; }, impact);
     let i = 0;
     for (const r of last.results) {
@@ -517,6 +470,9 @@ export class BattleView {
         const c = this.center(T);
         if (r.dmg != null) {
           T.flashT = 0.16; T.shakeT = 0.35;
+          T.kbT = 0.22; // spinto indietro di qualche pixel, lontano da chi colpisce
+          // critico, Guardia spezzata o colpo di grazia: fotogrammi d'impatto; altrimenti solo un piccolo zoom
+          this.impact(c, !!(r.crit || r.broke || T.dead));
           if (!this.down(T)) this.play(T, 'hurt');
           this.hitStop = Math.max(this.hitStop, r.crit || r.broke ? 0.12 : 0.05);
           const el = r.el || last.el || (phys ? 'taglio' : null);
@@ -581,6 +537,7 @@ export class BattleView {
     e.flashT = Math.max(0, e.flashT - dt);
     e.blinkT = Math.max(0, e.blinkT - dt);
     e.shakeT = Math.max(0, e.shakeT - dt);
+    e.kbT = Math.max(0, (e.kbT || 0) - dt);
     e.hop = Math.max(0, e.hop - dt);
     if (e.dead) e.deathT = Math.min(1, e.deathT + dt * 1.4); else e.deathT = 0;
   }
@@ -621,11 +578,37 @@ export class BattleView {
     if (!this.bg) return;
     let ox = 0, oy = 0;
     if (this.shakeT > 0) { this.shakeT -= dt; ox = Math.round((Math.random() - 0.5) * 6); oy = Math.round((Math.random() - 0.5) * 3); }
+    this.lights = [];
+    // zoom verso il bersaglio: sale subito e torna indietro morbido
+    let s = 1, px = 0, py = 0;
+    if (this.punch) {
+      const P = this.punch; P.t += dt;
+      const k = P.t / P.dur;
+      if (k >= 1) this.punch = null;
+      else { s = 1 + P.amp * (k < 0.15 ? k / 0.15 : (1 - (k - 0.15) / 0.85) ** 2); px = P.x; py = P.y; }
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(this.bg, ox, oy);
-    ctx.translate(ox, oy);
+    ctx.setTransform(s, 0, 0, s, px * (1 - s) + ox, py * (1 - s) + oy);
+    // fotogrammi d'impatto: prima sagome nere su bianco, poi l'inverso, come nei colpi decisivi dei 16-bit
+    if (this.impactT > 0) {
+      const first = this.impactT > 0.055;
+      this.impactT -= dt;
+      ctx.fillStyle = first ? '#fff6e0' : '#100810'; ctx.fillRect(-W, -H, W * 3, H * 3);
+      const sil = first ? '#100810' : '#fff6e0';
+      for (const e of [...this.units.values()].filter((x) => !this.gone(x) || x.deathT < 1).sort((a, b) => a.y - b.y)) {
+        const { set, img } = this.frameOf(e);
+        const face = e.isHero ? 1 : -1, x = Math.round(e.x - face * e.step * STEP), y = Math.round(e.y);
+        const src = this.tinted(img, sil, 1);
+        if (face < 0 && !set.noMirror) { ctx.save(); ctx.translate(x, 0); ctx.scale(-1, 1); ctx.drawImage(src, -set.fx, y - set.fy); ctx.restore(); }
+        else ctx.drawImage(src, x - set.fx, y - set.fy);
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      return;
+    }
+    ctx.drawImage(this.bg, 0, 0);
+    drawBackdropAnim(ctx, this.scene, t, dt, (lx, ly, r, col, al) => this.light(lx, ly, r, col, al));
     // braci
     ctx.fillStyle = this.emberCol;
     for (const m of this.embers) {
@@ -644,7 +627,12 @@ export class BattleView {
       for (let y = -h; y <= h; y++) { const ww = Math.round(w * Math.sqrt(1 - (y * y) / (h * h + 0.01))); ctx.fillRect(cx - ww, cy + y, ww * 2 + 1, 1); }
     }
     for (const e of list) this.drawUnit(ctx, e, t);
+    // scena scurita durante le magie (sotto gli effetti, che restano luminosi)
+    if (this.dimHold > 0) this.dimHold -= dt; else this.dimTo = 0;
+    this.dimA += (this.dimTo - this.dimA) * Math.min(1, dt * (this.dimTo > this.dimA ? 10 : 4));
+    if (this.dimA > 0.01) { ctx.fillStyle = `rgba(6,4,14,${this.dimA.toFixed(3)})`; ctx.fillRect(-W, -H, W * 3, H * 3); }
     this.drawFx(ctx, dt);
+    this.drawLights(ctx);
     // cursore a mano sul bersaglio sotto il mouse (o sul primo valido)
     if (this.targets.size) {
       const pick = this.targets.has(this.hoverId) ? this.hoverId : [...this.targets][0];
@@ -668,12 +656,33 @@ export class BattleView {
     }
   }
 
+  // luci in somma additiva: aloni a quattro bande, così restano «a pixel» anche ingranditi
+  drawLights(ctx) {
+    if (!this.lights.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const L of this.lights) {
+      const [r, g, b] = hexRgb(toHex(L.col));
+      const grad = ctx.createRadialGradient(L.x, L.y, 0, L.x, L.y, L.r);
+      for (let i = 0; i < 4; i++) {
+        const al = (L.a * (1 - i / 4) ** 2).toFixed(3);
+        grad.addColorStop(i / 4, `rgba(${r},${g},${b},${al})`);
+        grad.addColorStop((i + 1) / 4 - 0.001, `rgba(${r},${g},${b},${al})`);
+      }
+      grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(Math.floor(L.x - L.r), Math.floor(L.y - L.r), Math.ceil(L.r * 2) + 1, Math.ceil(L.r * 2) + 1);
+    }
+    ctx.restore();
+  }
+
   drawUnit(ctx, e, t) {
     const u = e.u;
     const { set, img } = this.frameOf(e);
     const face = e.isHero ? 1 : -1; // gli sprite guardano a sinistra: i nemici si specchiano
     let x = e.x - face * e.step * STEP;
     if (e.shakeT > 0) x += Math.round(Math.sin(e.shakeT * 70) * 2);
+    if (e.kbT > 0) x += face * Math.round(6 * Math.sin((e.kbT / 0.22) * Math.PI * 0.5)); // eroi a destra, nemici a sinistra
     const hopY = e.hop > 0 ? Math.sin((1 - e.hop / 0.5) * Math.PI) * 8 : 0;
     const y = Math.round(e.y - hopY);
     x = Math.round(x);
@@ -695,6 +704,7 @@ export class BattleView {
     // bagliore di chi lancia una magia
     if (e.anim === 'cast' && e.timed) {
       const c = ELCOL.luce;
+      this.light(x, y - e.box.h * 0.5, 20 + Math.sin(t * 9) * 3, '#ffe8b0', 0.4);
       for (let k = 0; k < 6; k++) {
         const ang = t * 6 + (k * TAU) / 6, r = 10 + Math.sin(t * 9 + k) * 2;
         ctx.fillStyle = k % 2 ? '#ffffff' : c;
@@ -711,6 +721,14 @@ export class BattleView {
       f.t += dt;
       const p = Math.min(1, f.t / f.dur);
       const { x, y, col } = f;
+      // ogni effetto accende la sua luce (vedi drawLights)
+      const glow = { slash: ['#ffffff', 22, 0.5], pierce: ['#ffffff', 16, 0.45], blunt: ['#ffe8c0', 22, 0.45], fire: ['#ff8a30', 30, 0.5], ice: ['#7fd4ff', 28, 0.45], thunder: ['#fff4a0', 52, 0.5], light: ['#fff2b0', 40, 0.5], shadow: ['#a77bff', 26, 0.3], heal: ['#7dff9a', 30, 0.45], gather: [col, 22, 0.5] }[f.kind];
+      if (glow) {
+        const [gc, gr, ga] = glow;
+        const fade = f.kind === 'gather' ? p : 1 - p;
+        const flick = f.kind === 'thunder' ? (Math.random() < 0.5 ? 1 : 0.45) : f.kind === 'fire' ? 0.85 + Math.random() * 0.3 : 1;
+        this.light(x, y - (f.kind === 'light' ? 10 : 2), gr * (f.kind === 'gather' ? 0.4 + p * 0.6 : 1), gc, ga * fade * flick);
+      }
       switch (f.kind) {
         case 'slash': { // tre fendenti diagonali che si allungano e poi svaniscono dalla coda
           for (let k = -1; k <= 1; k++) {
@@ -779,7 +797,7 @@ export class BattleView {
       const k = Math.min(1, p.t / p.dur);
       const X = p.from.x + (p.to.x - p.from.x) * k, Y = p.from.y + (p.to.y - p.from.y) * k - Math.sin(k * Math.PI) * (p.arrow ? 10 : 4);
       if (p.arrow) { const d = Math.sign(p.to.x - p.from.x); line(X - d * 6, Y, X, Y, '#e8dcc0'); px(X, Y - 1, '#ffffff'); px(X, Y + 1, '#ffffff'); }
-      else { px(X - 1, Y - 1, p.col, 3); px(X, Y, '#ffffff'); this.parts.push({ x: X, y: Y, vx: 0, vy: 0, g: 0, life: 0.18, max: 0.18, col: p.col, s: 1 }); }
+      else { this.light(X, Y, 14, p.col, 0.55); px(X - 1, Y - 1, p.col, 3); px(X, Y, '#ffffff'); this.parts.push({ x: X, y: Y, vx: 0, vy: 0, g: 0, life: 0.18, max: 0.18, col: p.col, s: 1 }); }
       if (k >= 1) { p.done = true; this.spark(p.to.x, p.to.y, p.col, 10, 40, 0, 0.3); }
     }
     this.projs = this.projs.filter((p) => !p.done);
@@ -788,6 +806,7 @@ export class BattleView {
       q.life -= dt; q.vy += q.g * dt; q.x += q.vx * dt; q.y += q.vy * dt;
       const f = q.life / q.max;
       let c = q.col;
+      if (q.fire && f > 0.4) this.light(q.x, q.y, 6, '#ff7a20', 0.18 * f);
       if (q.fire) c = f > 0.75 ? '#fff2a0' : f > 0.5 ? '#ffb030' : f > 0.25 ? '#ff6020' : '#a02010';
       if (q.plus) { px(q.x, q.y - 1, c); px(q.x - 1, q.y, c); px(q.x + 1, q.y, c); px(q.x, q.y, c); px(q.x, q.y + 1, c); }
       else px(q.x, q.y, c, q.fire && f < 0.5 ? 1 : q.s);
