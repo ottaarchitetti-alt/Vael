@@ -121,8 +121,9 @@ export function showD20(container, roll, onDone) {
 // Il rotolamento parte da più giri completi della stessa rotazione, così l'unico arresto è sulla faccia giusta.
 const FACE_ROT = { 1: [0, 0], 2: [-90, 0], 3: [0, 90], 4: [0, -90], 5: [90, 0], 6: [0, 180] };
 const PIPS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
-export function d6Html(value, rolling, cls = '') {
+// elapsed: ms già trascorsi del rotolamento, così un ridisegno a metà lo prosegue invece di ricominciarlo
+export function d6Html(value, rolling, cls = '', elapsed = 0) {
   const face = (n, pos) => `<div class="face f${pos}">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => `<span class="${PIPS[n].includes(i) ? 'pip' : ''}"></span>`).join('')}</div>`;
   const [fx, fy] = FACE_ROT[value] || FACE_ROT[1];
-  return `<div class="d6 ${cls}"><div class="cube ${rolling ? 'rolling' : ''}" style="--fx:${fx}deg;--fy:${fy}deg">${face(1, 1)}${face(2, 2)}${face(3, 3)}${face(4, 4)}${face(5, 5)}${face(6, 6)}</div></div>`;
+  return `<div class="d6 ${cls}"><div class="cube ${rolling ? 'rolling' : ''}" style="--fx:${fx}deg;--fy:${fy}deg${rolling && elapsed ? `;animation-delay:-${Math.round(elapsed)}ms` : ''}">${face(1, 1)}${face(2, 2)}${face(3, 3)}${face(4, 4)}${face(5, 5)}${face(6, 6)}</div></div>`;
 }

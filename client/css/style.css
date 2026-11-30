@@ -537,6 +537,7 @@ body[data-phase="combat"] #quests { display: none; }
 .d20res { display: flex; flex-direction: column; font-family: var(--title); } .d20res .calc { font-family: var(--pixel); font-size: 1.1rem; } .d20res .verdict { font-size: 1.3rem; letter-spacing: .1em; } .d20res.ok .verdict { color: var(--good); } .d20res.ko .verdict { color: var(--bad); }
 
 /* schede a linguette (città, menu, scheda dell'eroe) */
+.tabs .lvup { position: static; display: inline-block; margin-left: 5px; line-height: 1.2; } /* nella linguetta il segnale sta accanto al nome, non in un angolo della finestra */
 .town .tabs, .menu .tabs, .sheet-right .tabs { display: flex; gap: 4px; margin-top: 12px; align-items: center; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
 .town .gold { margin-left: auto; font-family: var(--pixel); font-size: 1.1rem; }
 /* città */

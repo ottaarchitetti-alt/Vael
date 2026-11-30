@@ -371,10 +371,13 @@ export class WorldView {
     entry.light = null;
     this.poiMarkers.delete(entry);
     const poi = t.poi;
-    if (!poi || !t.rev) return;
+    if (!poi) return;
     // gli oggetti dei luoghi sono modelli 3D, con le facciate rivolte al centro del luogo;
     // le parti luminose (finestre, fiamme, cristalli) brillano da sole
     const add = (kind, v, x, z, sc = 1) => { const m = prop(kind, v); m.position.set(x * S * 1.1, 0, z * S * 1.1); m.scale.setScalar(sc * DS * 1.3); m.rotation.y = x || z ? Math.atan2(-x, -z) : Math.PI / 4; g.add(m); if (m.userData.anim) this.animated.add(m); return m; };
+    // i fari svettano sopra la nebbia: anche nelle caselle inesplorate se ne vede la sagoma spenta,
+    // così il gruppo sa dove dirigersi (senza segnalino né luce finché non ci si avvicina)
+    if (!t.rev) { if (poi.t === 'beacon') add('beacon', 0, 0, 0, 0.75); return; }
     switch (poi.t) {
       case 'town': add('house', 0, -0.36, -0.3, 0.52); add('house', 1, 0.36, -0.32, 0.48); add('house', 2, 0.4, 0.3, 0.44); add('fire', 0, -0.36, 0.32, 0.5); entry.light = { color: '#ffb547', i: 3 }; break;
       case 'merchant': add('cart', 0, -0.1, -0.1, 0.6); add('lantern', 0, 0.42, 0.25, 0.6); entry.light = { color: '#ffd27a', i: 3 }; break;

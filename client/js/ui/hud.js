@@ -123,14 +123,17 @@ export function renderTravel(app) {
   }
   if (t.stage === 'assign') {
     const d = t.die;
-    const rolling = app.ui.lastPoolRoll !== t.rollId;
-    if (rolling) setTimeout(() => { app.ui.lastPoolRoll = t.rollId; }, 1200);
+    // il dado rotola una sola volta per tiro: se il pannello si ridisegna a metà (es. scegliendo un uso)
+    // l'animazione prosegue da dove era, e dopo 1,2 s resta ferma sulla faccia uscita
+    if (app.ui.poolRoll?.id !== t.rollId) app.ui.poolRoll = { id: t.rollId, t0: performance.now() };
+    const elapsed = performance.now() - app.ui.poolRoll.t0;
+    const rolling = elapsed < 1200;
     const spec = d.assign && d.assign === d.face;
     const val = Math.min(7, d.v + (spec ? 1 : 0));
     const preview = !d.assign ? 'Scegli un uso' : d.assign === 'passi' ? `${val + 4} passi` : `${JOURNEY[d.assign].name} ${val} · 3 passi`;
     return `<div class="travel">${order}${who}
       <div class="die-row">
-        <div class="pd-val">${d6Html(d.v, rolling)}${spec ? '<span class="pd-bonus" title="Specialità della classe">+1</span>' : ''}</div>
+        <div class="pd-val">${d6Html(d.v, rolling, '', elapsed)}${spec ? '<span class="pd-bonus" title="Specialità della classe">+1</span>' : ''}</div>
         <div class="pd-opts big">${Object.entries(JOURNEY).map(([k, j]) => `<button class="jf ${d.assign === k ? 'sel' : ''} ${d.face === k ? 'spec' : ''}" ${mine ? '' : 'disabled'} data-act="travel_assign" data-face="${k}" title="${esc(j.name)}: ${esc(j.desc)}${d.face === k ? ' — SPECIALITÀ (+1)' : ''}${d.assign === k ? ' — clicca di nuovo per togliere' : ''}">${j.icon}<span>${j.name}</span>${d.face === k ? '<i>+1</i>' : ''}</button>`).join('')}</div>
       </div>
       <div class="die-sum">${preview}${d.assign && mine ? ' <button class="ghost small" data-act="travel_unassign" title="Togli la scelta (e il +1)">↺ Annulla</button>' : ''}</div>
