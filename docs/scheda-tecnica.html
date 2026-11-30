@@ -266,7 +266,7 @@ p_agguato_notturno = max(0, (pericolo + threat/4 + [corrotta] 10) × 0.6 − ved
        + floor((livello − 1) / 4)
 successo = d20 == 20  oppure  (d20 != 1  e  d20 + bonus ≥ CD)</div>
   <p>Il client mostra la probabilità con <code>successChance()</code>, limitata tra 5% e 95%. Dopo un fallimento il gruppo può bruciare una Scintilla del Fato e ritirare il dado. L'animazione del d20 è un rendering three.js separato (<code>render/dice.js</code>), avviato quando arriva un <code>roll.id</code> nuovo.</p>
-  <p><strong>Voti:</strong> eventi, accampamenti e scelta del Sentiero Mitico si decidono a maggioranza tra i giocatori connessi. Il voto si chiude quando tutti hanno votato. In caso di pareggio vince l'opzione dell'host se è tra quelle in parità, altrimenti la prima. L'host può forzare la chiusura.</p>
+  <p><strong>Voti:</strong> eventi, accampamenti e scelta del Sentiero Mitico si decidono a maggioranza tra i giocatori connessi. Il voto si chiude quando tutti hanno votato. In caso di pareggio vince l'opzione dell'host se è tra quelle in parità, altrimenti la prima. Il giocatore dell'eroe di turno (o l'host, se non c'è un turno in corso) può chiudere il voto in anticipo con «Decidi ora».</p>
   <p>Gli esiti degli eventi sono liste di effetti dichiarativi (<code>fx</code>) applicate da <code>applyFx()</code>: <code>gold</code>, <code>hp</code>, <code>xp</code>, <code>threat</code>, <code>rep</code>, <code>moral</code>, <code>flag</code>, <code>combat</code>, <code>boss</code>, <code>beacon</code>, <code>bond</code>, <code>transform</code> e altri. Oro e XP sono moltiplicati per l'atto corrente.</p>
 </section>
 

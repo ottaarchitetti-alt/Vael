@@ -700,10 +700,22 @@ export function decor(kind, variant = 0) {
 }
 
 // ================= ICONE POI =================
+export const POI_COL = { town: '#ffd27a', merchant: '#ffd27a', camp: '#ff7a2f', beacon: '#ffb547', crystal: '#7fd4ff', shrine: '#fff2b0', den: '#ff5c7a', event: '#e8e0c8', story: '#ffe45c', boss: '#ff3050' };
+// segnalino a spillo: il medaglione dell'icona con una punta in basso che indica la casella
+export function poiPin(t) {
+  const [c, x] = canvas(16, 24);
+  const p = new P(x);
+  const col = POI_COL[t] || '#fff';
+  p.tri('#1a1418', 2, 10, 14, 10, 8, 23);
+  p.tri(shade(col, -0.2), 4, 10, 12, 10, 8, 21);
+  p.r(shade(col, 0.25), 7, 12, 1, 6);
+  x.drawImage(poiIcon(t), 0, 0);
+  return c;
+}
 export function poiIcon(t) {
   const [c, x] = canvas(16, 16);
   const p = new P(x);
-  const col = { town: '#ffd27a', merchant: '#ffd27a', camp: '#ff7a2f', beacon: '#ffb547', crystal: '#7fd4ff', shrine: '#fff2b0', den: '#ff5c7a', event: '#e8e0c8', story: '#ffe45c', boss: '#ff3050' }[t] || '#fff';
+  const col = POI_COL[t] || '#fff';
   p.e('#1a1418', 8, 8, 7, 7); p.e(col, 8, 8, 6, 6); p.e(shade(col, -0.35), 8, 8, 5, 5);
   const ink = '#1a1418';
   switch (t) {
@@ -765,7 +777,7 @@ export function glowTexture(color = '#ffffff') {
 }
 
 // ================= ILLUSTRAZIONI EVENTI =================
-const ART = {
+export const ART = {
   road: { sky: ['#2a2040', '#a0504a'], items: [['oak', 0, 0.15], ['sign', 0, 0.45], ['bush', 1, 0.6], ['pine', 1, 0.85]] },
   shrine: { sky: ['#1c1830', '#7a4a5a'], items: [['pillar', 0, 0.2], ['shrine', 0, 0.5], ['pillar', 0, 0.8], ['flower', 1, 0.62]] },
   forest: { sky: ['#101820', '#3a5a4a'], items: [['pine', 0, 0.1], ['pine', 1, 0.3], ['pine', 2, 0.55], ['pine', 0, 0.8], ['bush', 0, 0.45]] },

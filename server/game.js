@@ -434,7 +434,12 @@ export class Game {
       case 'end_turn': case 'end_day': this.endTurn(player); break;
       // ---- eventi e voti ----
       case 'vote': this.vote(player, a.idx); break;
-      case 'force_vote': hostOnly(); this.resolveVote(true); break;
+      case 'force_vote': {
+        // chiude il voto chi gioca l'eroe di turno; senza un turno in corso, l'host
+        const act = this.activeHero();
+        if (act ? !this.canControl(player, act) : !player.isHost) throw act ? `Decide chi gioca ${act.name}, di turno ora` : "Solo l'host può farlo";
+        this.resolveVote(true); break;
+      }
       case 'roll_check': this.rollCheck(player, a.heroId); break;
       case 'reroll': this.reroll(); break;
       case 'accept_roll': this.acceptRoll(); break;

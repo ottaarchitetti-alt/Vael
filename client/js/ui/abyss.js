@@ -1,6 +1,7 @@
 // Abisso Senza Fondo: scelta delle porte e pannello del piano
 import { ENEMIES } from '/shared/data/enemies.js';
 import { esc } from './util.js';
+import { canForceVote } from './panels.js';
 
 const DOOR_UI = {
   combat: { icon: '⚔', cls: 'fight' },
@@ -38,7 +39,7 @@ export function renderAbyss(app) {
         ${voters(app, i)}
       </button>`;
     }).join('')}</div>
-    ${!entering && s.vote && conn.length > 1 ? `<div class="vote-foot"><span>Voti: ${Object.keys(s.vote.votes).length}/${conn.length} — maggioranza, l'host spareggia</span>${app.me?.isHost ? '<button data-act="force_vote">Decidi ora</button>' : ''}</div>` : ''}
+    ${!entering && s.vote && conn.length > 1 ? `<div class="vote-foot"><span>Voti: ${Object.keys(s.vote.votes).length}/${conn.length} — vince la maggioranza</span>${canForceVote(app) ? '<button class="small" data-act="force_vote">Decidi ora</button>' : ''}</div>` : ''}
     <small class="muted">Potete anche cliccare la porta sulla mappa. Ogni piano rende i nemici più forti; ogni ${BOSS_EVERY} piani c'è un guardiano.</small>
   </div>`;
 }

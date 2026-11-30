@@ -2,7 +2,7 @@
 import { THREE, texFromCanvas } from './engine.js';
 import { heroDef, heroPortrait } from './rig.js';
 import { renderHero, heroPoses, FRAME } from './pix3d.js';
-import { tileTexture, sideTexture, mix, poiIcon, glowTexture } from './pixel.js';
+import { tileTexture, sideTexture, mix, poiPin, POI_COL, glowTexture } from './pixel.js';
 import { BIOMES, ACTS } from '/shared/data/mythic.js';
 import { prop, animateProp } from './props.js';
 import { hkey, neighbors } from '/shared/rules.js';
@@ -128,6 +128,7 @@ export class WorldView {
     this.faded = new Set(); // oggetti resi trasparenti perché coprono gli eroi
     this.yaw = this.yawGoal = YAW;
     this.animated = new Set(); // fiamme e cristalli che si animano
+    this.poiMarkers = new Map(); // casella -> segnalino a spillo e anello a terra, che pulsano
     this.tiles = new Map(); // key -> {group, mesh, decor[], poi}
     this.mapId = null;
     this.mapV = -1;
@@ -250,7 +251,7 @@ export class WorldView {
   build(state) {
     const map = state.map;
     for (const e of this.tiles.values()) this.scene.remove(e.group);
-    this.tiles.clear();
+    this.tiles.clear(); this.poiMarkers.clear();
     this.tileMeshes = [];
     this.lightSources = [];
     this.faded.clear();
@@ -368,6 +369,7 @@ export class WorldView {
     while (g.children.length) g.remove(g.children[0]);
     entry.icon = null;
     entry.light = null;
+    this.poiMarkers.delete(entry);
     const poi = t.poi;
     if (!poi || !t.rev) return;
     // gli oggetti dei luoghi sono modelli 3D, con le facciate rivolte al centro del luogo;
@@ -386,14 +388,30 @@ export class WorldView {
       case 'event': if (!poi.done) add('sign', 0, 0.32, 0.3, 0.55); break;
     }
     if (!poi.done || ['town', 'merchant', 'camp', 'boss'].includes(poi.t)) {
-      const sm = new THREE.SpriteMaterial({ map: texFromCanvas(poiIcon(poi.t)), depthTest: false, transparent: true });
+      // segnalino a spillo: la punta scende su un'asticella fino alla casella, cerchiata a terra dal suo colore
+      const col = POI_COL[poi.t] || '#ffffff';
+      const tip = 1.9 * DS;
+      const sm = new THREE.SpriteMaterial({ map: texFromCanvas(poiPin(poi.t)), depthTest: false, transparent: true });
       const icon = new THREE.Sprite(sm);
-      icon.scale.set(1.3, 1.3, 1);
-      icon.position.set(0, 2.2 * DS, 0);
+      icon.center.set(0.5, 0);
+      icon.scale.set(1.3, 1.95, 1);
+      icon.position.set(0, tip, 0);
       icon.renderOrder = 10;
       g.add(icon);
       entry.icon = icon;
+      const mk = { icon, tip, ph: Math.random() * 6, ring: null, stem: null };
       if (poi.done) sm.opacity = 0.5;
+      else {
+        this._stemGeo = this._stemGeo || (() => { const sg = new THREE.CylinderGeometry(0.06, 0.06, 1, 4); sg.translate(0, 0.5, 0); return sg; })();
+        const stem = new THREE.Mesh(this._stemGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthWrite: false }));
+        stem.scale.y = tip; stem.renderOrder = 9;
+        this._poiRingGeo = this._poiRingGeo || (() => { const rg = new THREE.RingGeometry(0.74 * S, 0.92 * S, 6); rg.rotateX(-Math.PI / 2); rg.rotateY(Math.PI / 6); return rg; })();
+        const ring = new THREE.Mesh(this._poiRingGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.6, depthWrite: false }));
+        ring.position.y = 0.05; ring.renderOrder = 8;
+        g.add(stem); g.add(ring);
+        mk.stem = stem; mk.ring = ring;
+      }
+      this.poiMarkers.set(entry, mk);
     }
     if (entry.light) this.lightSources.push({ entry, ...entry.light });
   }
@@ -404,6 +422,7 @@ export class WorldView {
     this.tileMeshes = this.tileMeshes.filter((m) => m !== entry.mesh);
     this.lightSources = this.lightSources.filter((l) => l.entry !== entry);
     for (const c of entry.poiGroup.children) this.animated.delete(c);
+    this.poiMarkers.delete(entry);
     this.buildTile(t, state);
   }
 
@@ -738,6 +757,13 @@ export class WorldView {
       this.rotating = true;
     } else if (this.rotating) { this.rotating = false; this.onRotate?.(); }
     for (const o of this.animated) animateProp(o, t);
+    // i segnalini dei luoghi ondeggiano piano e l'anello a terra respira
+    for (const mk of this.poiMarkers.values()) {
+      const b = Math.sin(t * 2.2 + mk.ph);
+      mk.icon.position.y = mk.tip + 0.22 + b * 0.22;
+      if (mk.stem) mk.stem.scale.y = mk.tip + 0.22 + b * 0.22;
+      if (mk.ring) { mk.ring.material.opacity = 0.42 + 0.28 * (0.5 + 0.5 * Math.sin(t * 3 + mk.ph)); mk.ring.scale.setScalar(0.97 + 0.03 * Math.sin(t * 3 + mk.ph)); }
+    }
     this.updatePuffs(dt);
     // party
     if (this.partyGoal && this.partyPos) {

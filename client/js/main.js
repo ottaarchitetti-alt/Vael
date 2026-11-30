@@ -3,6 +3,7 @@ import { Engine } from './render/engine.js';
 import { WorldView, reachable, pathTo } from './render/world.js';
 import { BattleView } from './render/battle2d.js';
 import { showD20 } from './render/dice.js';
+import { mountEventScene } from './render/eventscene.js';
 import { Net } from './net.js';
 import { SKILLS, weaponSkill } from '/shared/data/classes.js';
 import { ITEMS } from '/shared/data/items.js';
@@ -211,6 +212,9 @@ function render() {
   $('modal').innerHTML = modal;
   $('modal').classList.toggle('on', !!modal);
   const ns = $('modal').querySelector('.modal-box'); if (ns) ns.scrollTop = scroll;
+  // intestazione animata (Sole Spezzato, nuvole, fuochi): la tela sopravvive ai ridisegni della finestra
+  const art = $('modal').querySelector('.ev-art[data-art]');
+  if (art) mountEventScene(art, art.dataset.art, art.dataset.biome, s.act);
   // l'animazione d'ingresso solo quando la finestra si apre, non a ogni aggiornamento (voti, acquisti...)
   if (ns && app.ui.modalPhase === s.phase) ns.classList.add('still');
   app.ui.modalPhase = modal ? s.phase : null;
@@ -555,6 +559,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && app.ui.pending) { app.ui.pending = null; render(); }
   if (e.key === 'Escape' && app.ui.mEnemy) { app.ui.mEnemy = null; render(); }
   if (e.key === 'Enter' && e.target.id === 'mSay') masterSay(e.target.value);
+  // tasti 1-9: vota l'opzione corrispondente nelle finestre di scelta
+  if (/^[1-9]$/.test(e.key) && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !app.ui.modal) {
+    const b = $('modal').querySelectorAll('.opts .opt, .paths .path')[+e.key - 1];
+    if (b && !b.disabled) b.click();
+  }
 });
 
 // avvio

@@ -286,3 +286,20 @@ test('Abisso Senza Fondo: piani infiniti con boss, mercanti e prove', () => {
   }
   assert.equal(g.s.threat, 0);
 });
+
+test('«Decidi ora» spetta al giocatore dell\'eroe di turno', () => {
+  const g = makeGame(5);
+  const host = g.addPlayer({ name: 'H', token: 'h', isHost: true });
+  const guest = g.addPlayer({ name: 'G', token: 'g' });
+  g.handle(host, { type: 'create_hero', name: 'A', cls: 'lama' });
+  g.handle(guest, { type: 'create_hero', name: 'B', cls: 'lama' });
+  g.handle(host, { type: 'start' });
+  const s = g.s;
+  const [ha, gb] = [s.heroes.find((h) => h.owner === host.id), s.heroes.find((h) => h.owner === guest.id)];
+  if (s.phase !== 'event') g.startEvent(g.story().intro, null);
+  assert.ok(s.vote, 'serve una votazione aperta');
+  s.travel = { ...(s.travel || {}), order: [ha.id, gb.id], cur: 1 };
+  assert.throws(() => g.handle(host, { type: 'force_vote' }), /di turno/);
+  g.handle(guest, { type: 'force_vote' });
+  assert.equal(s.vote, null);
+});

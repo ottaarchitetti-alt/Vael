@@ -1,10 +1,9 @@
 // Pannelli narrativi: eventi, città, accampamenti, capitoli, sentieri mitici, finali
 import { CLASSES } from '/shared/data/classes.js';
 import { ITEMS } from '/shared/data/items.js';
-import { MYTHIC } from '/shared/data/mythic.js';
+import { MYTHIC, BIOMES, ACTS } from '/shared/data/mythic.js';
 import { TOWN_SERVICES } from '/shared/data/story.js';
 import { checkBonus, successChance, STAT_NAMES, heroDerived, itemPrice, SLOTS, SLOT_NAMES } from '/shared/rules.js';
-import { eventArt } from '../render/pixel.js';
 import { heroPortrait } from '../render/rig.js';
 import { esc, nl2p, itemHtml } from './util.js';
 
@@ -14,14 +13,31 @@ function voteBar(app, idx) {
   const voters = Object.entries(v.votes).filter(([, i]) => i === idx).map(([pid]) => app.players.find((p) => p.id === pid)).filter(Boolean);
   return `<span class="voters">${voters.map((p) => `<i style="background:${p.color}" title="${esc(p.name)}"></i>`).join('')}</span>`;
 }
+// «Decidi ora» chiude il voto: spetta a chi controlla l'eroe di turno (o all'host, se non c'è un turno in corso)
+export function canForceVote(app) {
+  const s = app.state, act = s.travel?.order?.[s.travel.cur];
+  const h = act && s.heroes.find((x) => x.id === act);
+  return h ? app.canControl(h) : !!app.me?.isHost;
+}
 function voteFooter(app) {
   const v = app.state.vote;
   if (!v) return '';
   // il Master non vota: decide il gruppo
   const conn = app.players.filter((p) => p.connected && p.id !== app.state.master?.pid);
   const n = Object.keys(v.votes).length;
-  return `<div class="vote-foot"><span>${app.state.master?.pid === app.me?.playerId ? '🎭 Il gruppo sta scegliendo · ' : ''}Voti: ${n}/${conn.length}${conn.length > 1 ? ' — si decide a maggioranza, l\'host spareggia' : ''}</span>${app.me?.isHost && conn.length > 1 ? '<button data-act="force_vote">Decidi ora</button>' : ''}</div>`;
+  const pips = conn.map((p) => `<i class="${p.id in v.votes ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)}${p.id in v.votes ? ' ha votato' : ' sta scegliendo'}"></i>`).join('');
+  return `<div class="vote-foot"><span class="vf-pips">${pips}</span><span>${app.state.master?.pid === app.me?.playerId ? '🎭 Il gruppo sta scegliendo · ' : ''}Voti ${n}/${conn.length}${conn.length > 1 ? ' · vince la maggioranza' : ''}</span>${conn.length > 1 && canForceVote(app) ? '<button class="small" data-act="force_vote" title="Chiudi il voto adesso: vince la scelta più votata">Decidi ora</button>' : ''}</div>`;
 }
+// intestazione animata: luogo, titolo, eroe in scena
+function evHead(app, art, title, { tag = '', place = '', hero = null, biome = '' } = {}) {
+  return `<div class="ev-art" data-art="${esc(art)}" data-biome="${esc(biome)}">
+    ${tag}
+    <div class="ev-head">${place ? `<small class="ev-place">${esc(place)}</small>` : ''}<h2>${esc(title)}</h2></div>
+    ${hero ? `<div class="ev-subject" title="In scena: ${esc(hero.name)}"><img src="${heroPortrait(hero, 2)}" alt=""><span>${esc(hero.name)}</span></div>` : ''}
+  </div>`;
+}
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
+const onum = (i) => `<span class="onum" title="Tasto ${i + 1}">${ROMAN[i] || i + 1}</span>`;
 
 export function renderEvent(app) {
   const s = app.state, e = s.event;
@@ -35,7 +51,7 @@ export function renderEvent(app) {
         const best = Math.max(...s.heroes.filter((h) => h.alive).map((h) => successChance(checkBonus(h, o.check.stat, s), o.check.dc)));
         chk = `<span class="chk">Prova di ${STAT_NAMES[o.check.stat]} · CD ${o.check.dc} · fino al ${Math.round(best * 100)}%</span>`;
       }
-      return `<button class="opt ${myVote === i ? 'voted' : ''}" ${o.locked || s.master?.pid === app.me?.playerId ? 'disabled' : ''} data-act="vote" data-idx="${i}">
+      return `<button class="opt ${myVote === i ? 'voted' : ''}" ${o.locked || s.master?.pid === app.me?.playerId ? 'disabled' : ''} data-act="vote" data-idx="${i}">${onum(i)}
         <span class="ot">${esc(o.text)}</span>${chk}${o.locked ? `<span class="lock">🔒 ${esc(o.locked)}</span>` : ''}${voteBar(app, i)}</button>`;
     }).join('')}</div>${voteFooter(app)}`;
   } else if (e.stage === 'roll') {
@@ -68,9 +84,14 @@ export function renderEvent(app) {
       ${r.gains?.length ? `<ul class="gains">${r.gains.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>` : ''}
       <div class="btnrow"><button class="primary" data-act="event_continue">Continua</button></div>`;
   }
+  const tile = e.tile ? s.map?.tiles?.[e.tile] : null;
+  const place = [tile ? BIOMES[tile.b]?.name : ACTS[s.act]?.name?.split('— ')[1], s.day ? `Giorno ${s.day}` : ''].filter(Boolean).join(' · ');
+  const subj = s.heroes.find((h) => h.id === e.subject);
+  const head = evHead(app, e.art, e.title, { tag: `<span class="ev-kind ${e.story ? 'story' : ''}">${e.story ? '★ Storia' : '✦ Incontro'}</span>`, place, hero: subj, biome: tile && !BIOMES[tile.b]?.blocked ? tile.b : '' });
   return `<div class="modal-box event ${e.story ? 'story' : ''}">
-    <div class="ev-art" style="background-image:url(${eventArt(e.art)})"><h2>${esc(e.title)}</h2>${e.story ? '<span class="story-tag">★ Storia</span>' : ''}</div>
+    ${head}
     <div class="ev-text">${nl2p(e.text)}</div>
+    ${e.stage === 'choose' ? '<div class="ev-sep"><span>Che cosa fate?</span></div>' : ''}
     ${body}
     ${s.master && s.master.pid !== app.me?.playerId && !e.story && e.stage !== 'result' ? '<div class="xcard-row"><button class="ghost small" data-act="x_card" title="Strumento di sicurezza: salta questa scena, senza bisogno di spiegazioni">✋ Carta X</button></div>' : ''}
   </div>`;
@@ -99,7 +120,7 @@ export function renderTown(app) {
     </div>`;
   }
   return `<div class="modal-box town">
-    <div class="ev-art" style="background-image:url(${eventArt(t.services.length > 2 ? 'town' : 'merchant')})"><h2>${esc(t.name)}</h2></div>
+    ${evHead(app, t.services.length > 2 ? 'town' : 'merchant', t.name, { place: t.services.length > 2 ? 'Un rifugio di luce' : 'Mercante di strada' })}
     <div class="tabs">${t.services.length > 1 && t.services.includes('locanda') ? `<button class="${tab === 'servizi' ? 'sel' : ''}" data-act="town_tab" data-tab="servizi">Servizi</button>` : ''}<button class="${tab === 'bottega' ? 'sel' : ''}" data-act="town_tab" data-tab="bottega">Bottega</button>
     ${!t.services.includes('locanda') && t.services.includes('voci') ? `<button data-act="town" data-svc="voci" ${t.rumors ? 'disabled' : ''}>🍺 Voci (5)</button><button data-act="town" data-svc="razioni">🍖 Razioni (10)</button>` : ''}<span class="gold">🪙 ${s.gold}</span></div>
     ${body}
@@ -114,10 +135,10 @@ export function renderCamp(app) {
   const heroes = [sc?.a, sc?.b].filter(Boolean).map((id) => s.heroes.find((h) => h.id === id));
   const myVote = s.vote?.votes?.[app.me?.playerId];
   return `<div class="modal-box camp">
-    <div class="ev-art" style="background-image:url(${eventArt('camp')})"><h2>Accampamento</h2></div>
+    ${evHead(app, 'camp', 'Accampamento', { place: `Notte del giorno ${s.day || 1}` })}
     <div class="camp-heroes">${heroes.map((h) => `<img src="${heroPortrait(h, 3)}" alt="${esc(h.name)}">`).join('<span class="amp">&</span>')}</div>
     ${sc ? `<div class="ev-text">${nl2p(sc.text)}</div>` : ''}
-    ${!c.result && sc ? `<div class="opts">${sc.opts.map((o, i) => `<button class="opt ${myVote === i ? 'voted' : ''}" data-act="vote" data-idx="${i}"><span class="ot">${esc(o)}</span>${sc.hints[i] ? `<span class="chk">${esc(sc.hints[i])}</span>` : ''}${voteBar(app, i)}</button>`).join('')}</div>${voteFooter(app)}` : ''}
+    ${!c.result && sc ? `<div class="opts">${sc.opts.map((o, i) => `<button class="opt ${myVote === i ? 'voted' : ''}" data-act="vote" data-idx="${i}">${onum(i)}<span class="ot">${esc(o)}</span>${sc.hints[i] ? `<span class="chk">${esc(sc.hints[i])}</span>` : ''}${voteBar(app, i)}</button>`).join('')}</div>${voteFooter(app)}` : ''}
     ${c.result ? `<div class="result ok">${esc(c.result.text)}</div><div class="btnrow"><button class="primary" data-act="camp_continue">Riprendi il viaggio</button></div>` : ''}
   </div>`;
 }
