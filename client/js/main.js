@@ -247,6 +247,7 @@ function render() {
   showRecap(app);
   tickMasterTimer();
   if (app.ui.mSel && !s.master?.hand?.some((c) => c.uid === app.ui.mSel)) app.ui.mSel = null;
+  refreshTip();
 }
 
 // carta del Master in attesa di una casella: terreno da cambiare o trappola da nascondere
@@ -534,6 +535,28 @@ function autoTarget() {
   if (!ids.length) { toast('Nessun bersaglio valido', 'bad'); app.ui.pending = null; }
   render();
 }
+
+// riquadro informativo per gli elementi con data-tip (statistiche, talenti...): segue il puntatore e resta dentro lo schermo
+const infotip = document.createElement('div');
+infotip.id = 'infotip';
+document.body.appendChild(infotip);
+var tipAnchor = null, tipX = 0, tipY = 0; // var: render() può girare prima di questa riga
+function placeTip() {
+  const r = infotip.getBoundingClientRect(), m = 10;
+  let x = tipX + 16, y = tipY + 16;
+  if (x + r.width > innerWidth - m) x = tipX - r.width - 12;
+  if (y + r.height > innerHeight - m) y = Math.max(m, tipY - r.height - 12);
+  infotip.style.left = Math.max(m, x) + 'px'; infotip.style.top = y + 'px';
+}
+function updateTip(target) {
+  const el = target?.closest?.('[data-tip]');
+  if (!el) { if (tipAnchor) { tipAnchor = null; infotip.classList.remove('on'); } return; }
+  if (el !== tipAnchor || infotip.innerHTML !== el.dataset.tip) { tipAnchor = el; infotip.innerHTML = el.dataset.tip; infotip.classList.add('on'); }
+  placeTip();
+}
+document.addEventListener('pointermove', (e) => { tipX = e.clientX; tipY = e.clientY; updateTip(e.target); });
+// dopo un ridisegno l'elemento sotto il puntatore è nuovo: si ricollega il riquadro
+function refreshTip() { if (tipAnchor && !tipAnchor.isConnected) updateTip(document.elementFromPoint(tipX, tipY)); }
 
 // il tooltip della mappa vive solo sopra il canvas: se il puntatore passa su un pannello (lobby, menu, finestre) si nasconde
 document.addEventListener('pointermove', (e) => {

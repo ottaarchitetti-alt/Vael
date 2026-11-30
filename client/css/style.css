@@ -292,6 +292,25 @@ body[data-phase="lobby"] #party, body[data-phase="lobby"] #hud, body[data-phase=
 .toast.bad { border-color: #8a3040; color: #ffc8cc; } .toast.good { border-color: #3a7a4a; color: #d8ffe0; } .toast.out { opacity: 0; }
 body[data-phase="combat"] #toasts { top: calc(var(--top-h) + 70px); }
 #tooltip { position: fixed; z-index: 30; pointer-events: none; display: none; padding: 7px 11px; font-size: .86rem; max-width: 250px; line-height: 1.35; }
+/* riquadro che spiega statistiche e talenti al passaggio del mouse */
+#infotip { position: fixed; z-index: 60; pointer-events: none; display: none; width: max-content; max-width: 300px; padding: 9px 13px 10px; font-size: .86rem; line-height: 1.4; color: var(--ink);
+  background: var(--frame-bg); border: 2px solid #3b3239; border-top-color: #5a4f58; border-radius: 4px; box-shadow: var(--frame-shadow), 0 0 0 1px rgba(168,131,74,.35); }
+#infotip.on { display: block; }
+.tip-h { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; font-family: var(--title); color: var(--gold2); font-size: .95rem; }
+.tip-h ~ .tip-h { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.tip-h span { font-family: var(--pixel); color: var(--ink); }
+.tip-role { color: var(--muted); font-style: italic; margin: 2px 0 4px; }
+.tip-list { margin: 4px 0 0; padding-left: 16px; } .tip-list li { margin: 2px 0; } .tip-list li::marker { color: var(--ember); }
+.tip-list b, .tip-foot b { color: var(--gold2); font-weight: 600; }
+.tip-note { margin-top: 6px; padding: 4px 8px; border-left: 2px solid var(--brass); background: rgba(255,140,50,.08); font-size: .82rem; }
+.tip-foot { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line-soft); font-size: .82rem; }
+.tip-foot small { display: block; color: var(--muted); }
+/* chi ha un riquadro informativo mostra il cursore d'aiuto */
+.st[data-tip], .derived [data-tip] { cursor: help; }
+.derived [data-tip]:hover { background: rgba(255,140,50,.14); color: var(--ink); } .st[data-tip]:hover { border-color: var(--brass-hi); }
+/* carte di talento e sottoclasse: a cosa servono le statistiche che danno */
+.card .explain { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-soft); font-size: .78rem; color: var(--muted); text-align: left; }
+.card .explain b { color: var(--brass-hi); font-weight: 600; }
 
 /* =====================================================================
    HUD — COMPONENTI

@@ -5,6 +5,7 @@ import { TALENTS, TRAITS, TRANSFORMS, BONDS } from '/shared/data/heroes.js';
 import { heroDerived, heroSkills, STATS, STAT_NAMES, STAT_ABBR, SLOTS, SLOT_NAMES, xpToNext, ELEMENTS, mod, checkBonus } from '/shared/rules.js';
 import { heroFull, heroPortrait } from '../render/rig.js';
 import { esc, bar, itemHtml, bonusText } from './util.js';
+import { statTip, derivedTip, bonusExplain, bonusTip } from './statinfo.js';
 
 export function renderSheet(app) {
   const s = app.state;
@@ -20,10 +21,10 @@ export function renderSheet(app) {
   let body = '';
   if (tab === 'info') {
     body = `<div class="sheet-info">
-      <div class="statgrid">${STATS.map((k) => `<div class="st" title="${STAT_NAMES[k]} — prove: ${checkBonus(h, k, s) >= 0 ? '+' : ''}${checkBonus(h, k, s)}"><small>${STAT_ABBR[k]}</small><b>${d.stats[k]}</b><i>${mod(d.stats[k]) >= 0 ? '+' : ''}${mod(d.stats[k])}</i></div>`).join('')}</div>
+      <div class="statgrid">${STATS.map((k) => `<div class="st" data-tip="${esc(statTip(h, k, s))}"><small>${STAT_ABBR[k]}</small><b>${d.stats[k]}</b><i>${mod(d.stats[k]) >= 0 ? '+' : ''}${mod(d.stats[k])}</i></div>`).join('')}</div>
       <div class="derived">
-        <span>Attacco <b>${d.atk}</b></span><span>Magia <b>${d.mag}</b></span><span>Cura <b>${d.heal}</b></span><span>Difesa <b>${d.def}</b></span><span>Dif. magica <b>${d.mdef}</b></span>
-        <span>Velocità <b>${d.spd}</b></span><span>Critico <b>${d.crit}%</b></span><span>Schivata <b>${d.eva}%</b></span><span>Elemento <b>${ELEMENTS[d.element]?.icon} ${ELEMENTS[d.element]?.name}</b></span><span>Portata <b>${d.ranged ? 'Distanza' : 'Mischia'}</b></span>
+        ${[['atk', 'Attacco', d.atk], ['mag', 'Magia', d.mag], ['heal', 'Cura', d.heal], ['def', 'Difesa', d.def], ['mdef', 'Dif. magica', d.mdef], ['spd', 'Velocità', d.spd], ['crit', 'Critico', d.crit + '%'], ['eva', 'Schivata', d.eva + '%']]
+          .map(([k, n, v]) => `<span data-tip="${esc(derivedTip(k, v))}">${n} <b>${v}</b></span>`).join('')}<span>Elemento <b>${ELEMENTS[d.element]?.icon} ${ELEMENTS[d.element]?.name}</b></span><span>Portata <b>${d.ranged ? 'Distanza' : 'Mischia'}</b></span>
       </div>
       <h4>Tratti</h4><div class="traits">${h.traits.map((t) => `<span class="trait" title="${esc(TRAITS[t].desc)}">${esc(TRAITS[t].name)}</span>`).join('')}</div>
       <p class="small muted">${h.traits.map((t) => esc(TRAITS[t].desc)).join(' ')}</p>
@@ -53,8 +54,8 @@ export function renderSheet(app) {
   } else if (tab === 'grow') {
     const opts = h.pendingTalents?.[0];
     body = `<div class="grow">
-      ${h.pendingSub ? `<div class="choice"><h4>Scegli la sottoclasse</h4><div class="cards">${cls.subclasses.map((x) => `<button class="card" ${can ? '' : 'disabled'} data-act="choose_sub" data-hero="${h.id}" data-sub="${x.id}"><b>${esc(x.name)}</b><p>${esc(x.desc)}</p><small>${bonusText(x.bonus)}</small><small>Abilità: ${x.skills.map(([id, l]) => `${SKILLS[id].name} (Lv${l})`).join(', ')}</small></button>`).join('')}</div></div>` : ''}
-      ${opts ? `<div class="choice"><h4>Scegli un talento (livello ${h.level - h.pendingTalents.length + 1})</h4><div class="cards">${opts.map((t) => `<button class="card" ${can ? '' : 'disabled'} data-act="choose_talent" data-hero="${h.id}" data-talent="${t}"><b>${esc(TALENTS[t].name)}</b><p>${esc(TALENTS[t].desc)}</p></button>`).join('')}</div></div>` : ''}
+      ${h.pendingSub ? `<div class="choice"><h4>Scegli la sottoclasse</h4><div class="cards">${cls.subclasses.map((x) => `<button class="card" ${can ? '' : 'disabled'} data-tip="${esc(bonusTip(x.bonus))}" data-act="choose_sub" data-hero="${h.id}" data-sub="${x.id}"><b>${esc(x.name)}</b><p>${esc(x.desc)}</p><small>${bonusText(x.bonus)}</small><div class="explain">${bonusExplain(x.bonus)}</div><small>Abilità: ${x.skills.map(([id, l]) => `${SKILLS[id].name} (Lv${l})`).join(', ')}</small></button>`).join('')}</div></div>` : ''}
+      ${opts ? `<div class="choice"><h4>Scegli un talento (livello ${h.level - h.pendingTalents.length + 1})</h4><div class="cards">${opts.map((t) => `<button class="card" ${can ? '' : 'disabled'} data-act="choose_talent" data-hero="${h.id}" data-talent="${t}" ${TALENTS[t].bonus ? `data-tip="${esc(bonusTip(TALENTS[t].bonus))}"` : ''}><b>${esc(TALENTS[t].name)}</b><p>${esc(TALENTS[t].desc)}</p>${TALENTS[t].bonus ? `<div class="explain">${bonusExplain(TALENTS[t].bonus)}</div>` : ''}</button>`).join('')}</div></div>` : ''}
       ${s.crystals ? `<div class="choice"><h4>Mestiere secondario ${h.job ? `— attuale: ${CLASSES[h.job].name}` : ''}</h4><p class="small muted">Apprendi le prime due abilità di un'altra classe.</p><div class="cards small">${Object.values(CLASSES).filter((c) => c.id !== h.cls).map((c) => `<button class="card ${h.job === c.id ? 'sel' : ''}" ${can && !inCombat ? '' : 'disabled'} data-act="choose_job" data-hero="${h.id}" data-job="${c.id}"><b>${c.icon} ${c.name}</b><small>${c.skills.slice(0, 2).map(([id]) => SKILLS[id].name).join(', ')}</small></button>`).join('')}</div></div>` : ''}
       <h4>Talenti appresi</h4>${h.talents.length ? h.talents.map((t) => `<div class="tf"><b>${esc(TALENTS[t].name)}</b> — ${esc(TALENTS[t].desc)}</div>`).join('') : '<p class="muted small">Nessuno.</p>'}
     </div>`;
