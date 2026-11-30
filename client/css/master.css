@@ -132,3 +132,17 @@ svg.clock path.on { fill: #b070c8; }
 .recap-box { max-width: min(560px, calc(100vw - 32px)); padding: 18px 26px 20px; text-align: center; background: radial-gradient(ellipse at top, rgba(44,32,24,.98), rgba(16,11,10,.98)); border: 1px solid #8a6a4a; border-radius: 4px; box-shadow: 0 0 0 3px rgba(0,0,0,.5), 0 20px 60px rgba(0,0,0,.8); }
 .recap-k { font-family: var(--title); color: #d8b890; letter-spacing: .1em; text-transform: uppercase; font-size: .82rem; }
 .recap-t { font-family: var(--serif); font-style: italic; font-size: 1.1rem; color: #f0e2c8; line-height: 1.45; margin: 10px 0 14px; }
+
+/* ---- lato del Master: Alleato o Avversario ---- */
+.m-stance { margin: 10px 0 6px; }
+.ms-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ms-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 9px; border: 1px solid #4a3a52; border-radius: 5px; background: rgba(20,14,26,.6); color: #d8c8e0; cursor: pointer; }
+.ms-opt small { color: var(--muted); font-size: .72rem; }
+.ms-opt.sel { border-color: var(--sc); box-shadow: inset 0 0 0 1px var(--sc); background: color-mix(in srgb, var(--sc) 14%, rgba(20,14,26,.7)); }
+.ms-opt.sel b { color: var(--sc); }
+.ms-opt:disabled { cursor: default; opacity: .75; }
+.ms-opt.sel:disabled { opacity: 1; }
+.ms-rules { margin: 8px 0 4px; padding-left: 18px; font-size: .78rem; color: #d8c8b0; }
+.ms-rules li { margin: 2px 0; }
+.m-side { font-style: normal; font-size: .7rem; padding: 0 6px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--sc); color: var(--sc); }
+.mp-mercy { font-size: .78rem; color: #c8e0c0; padding: 4px 6px; margin-bottom: 6px; border: 1px solid #3a5a34; border-radius: 4px; background: rgba(20,50,24,.35); }

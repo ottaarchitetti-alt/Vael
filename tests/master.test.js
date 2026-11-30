@@ -366,6 +366,7 @@ test('Vedetta, agganci, orologi, ricompense, schermo, PNG, riepilogo e Carta X',
   // ricompense
   s.master.trame = 6;
   const bag = s.bag.length;
+  g.s.masterStance = 'con';
   g.handle(master, { type: 'master_reward', kind: 'item', heroId: h.id, base: 'spada_lunga' });
   assert.equal(s.bag.length, bag + 1);
   assert.equal(s.bag.at(-1).rarity, 'raro');
@@ -373,7 +374,7 @@ test('Vedetta, agganci, orologi, ricompense, schermo, PNG, riepilogo e Carta X',
   const lv = h.level;
   g.handle(master, { type: 'master_reward', kind: 'level' });
   assert.equal(h.level, lv + 1);
-  assert.throws(() => g.handle(master, { type: 'master_reward', kind: 'level' }), /tappa/);
+  assert.throws(() => g.handle(master, { type: 'master_reward', kind: 'level' }), /tappa|doni/);
   // tiro segreto e note: non arrivano ai giocatori
   g.handle(master, { type: 'master_secret', heroId: h.id, stat: 'luk' });
   g.handle(master, { type: 'master_notes', text: 'Il barcaiolo è una spia' });
@@ -416,4 +417,52 @@ test('indizi: chi passa accanto a una trappola nota qualcosa', () => {
   g.handle(host, { type: 'move', q: mid.q, r: mid.r });
   assert.equal(s.master.say.text, 'Un odore di zolfo');
   assert.equal(s.master.armed.length, 1);
+});
+
+test('lato del Master: scelta in lobby, pietà, taglia, doni e agguato con i vicini', () => {
+  // la scelta si fa solo nella lobby, dal Master o dall'host
+  const lob = setup();
+  const guest = lob.g.addPlayer({ name: 'Ciro' });
+  assert.throws(() => lob.g.handle(guest, { type: 'master_stance', stance: 'con' }), /Master/);
+  lob.g.handle(lob.host, { type: 'master_stance', stance: 'con' });
+  assert.equal(lob.g.s.masterStance, 'con');
+
+  // Avversario (predefinito)
+  const { g, master } = playing();
+  const s = g.s;
+  const reactTurn = () => { s.phase = 'map'; Object.assign(s.travel, { stage: 'master', masterUsed: false }); s.master.combatsToday = 0; };
+  // l'Avversario non pesca doni
+  for (let i = 0; i < 40; i++) assert.ok(!drawCard(g, 'imprevisto').good);
+  assert.throws(() => g.handle(master, { type: 'master_reward', kind: 'level' }), /avversario/);
+  // Regola della pietà: gruppo allo stremo, niente battaglie
+  for (const h of s.heroes) h.hp = 1;
+  reactTurn();
+  const amb = give(g, 'combattimento', { key: 'agguato', name: 'Agguato', cost: 2 });
+  assert.throws(() => g.handle(master, { type: 'master_play', uid: amb.uid, heroId: s.heroes[0].id }), /pietà/);
+  // a PV pieni l'agguato scatta: i nemici hanno la prima mossa, il compagno vicino accorre, c'è la taglia
+  for (const h of s.heroes) h.hp = 9999;
+  const [kael, mira] = s.heroes;
+  const far = Object.values(s.map.tiles).find((t) => hexDist(t, kael.pos) === 2);
+  mira.pos = { q: far.q, r: far.r };
+  g.handle(master, { type: 'master_play', uid: amb.uid, heroId: kael.id });
+  assert.equal(s.phase, 'combat');
+  assert.ok(s.combat.ambush);
+  assert.equal(s.combat.bounty, 0.25);
+  assert.ok(s.combat.units.some((u) => u.heroId === mira.id), 'il compagno entro 3 caselle entra in battaglia');
+  assert.ok(s.log.some((l) => /Accorrono in aiuto: Mira/.test(l.t)));
+
+  // Alleato: doni limitati e ognuno fa avanzare la Cenere Marea
+  const a = playing();
+  a.g.s.masterStance = 'con';
+  const as = a.g.s;
+  as.master.trame = 6; as.master.giftsToday = 0;
+  const before = as.threat;
+  for (let i = 0; i < 2; i++) {
+    const c = give(a.g, 'imprevisto', { key: 'selvaggina', name: 'Selvaggina', good: true, cost: 1 });
+    as.phase = 'map'; as.travel.stage = 'dawn';
+    a.g.handle(a.master, { type: 'master_play', uid: c.uid });
+  }
+  assert.equal(as.threat, before + 4);
+  const c3 = give(a.g, 'imprevisto', { key: 'selvaggina', name: 'Selvaggina', good: true, cost: 1 });
+  assert.throws(() => a.g.handle(a.master, { type: 'master_play', uid: c3.uid }), /2 doni/);
 });

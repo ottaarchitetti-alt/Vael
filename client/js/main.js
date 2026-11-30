@@ -397,6 +397,7 @@ const A = {
   // ---- Master ----
   master_claim: () => app.send({ type: 'master_claim' }),
   master_release: () => app.send({ type: 'master_release' }),
+  master_stance: (d) => app.send({ type: 'master_stance', stance: d.stance }),
   mcard: (d) => { app.ui.mSel = d.uid && app.ui.mSel !== d.uid ? d.uid : null; app.ui.mBg = ''; app.ui.mArm = null; app.ui.mBuild = false; world.setPath(null); render(); },
   marm: (d) => { app.ui.mSel = d.uid; app.ui.mArm = d.uid; render(); },
   mpass: () => app.send({ type: 'master_pass' }),

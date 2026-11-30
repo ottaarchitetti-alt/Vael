@@ -4,7 +4,7 @@ import { startCombat } from './combat.js';
 import { EVENTS } from '../shared/data/events.js';
 import { ENEMIES, ENCOUNTERS } from '../shared/data/enemies.js';
 import { BIOMES, ACTS } from '../shared/data/mythic.js';
-import { MASTER, CARD_TYPES, REST_EVENTS, COMBAT_CARDS, TERRAIN_CARDS, MASTER_BIOMES, MISHAPS, CHECK_OUTCOMES, encounterRating } from '../shared/data/master.js';
+import { MASTER, CARD_TYPES, REST_EVENTS, COMBAT_CARDS, TERRAIN_CARDS, MASTER_BIOMES, MISHAPS, CHECK_OUTCOMES, encounterRating, stanceOf, isGift, isHarm, STANCES } from '../shared/data/master.js';
 import { ITEMS, AFFIXES } from '../shared/data/items.js';
 import { heroDerived, hkey, hexDist, checkBonus, STAT_NAMES } from '../shared/rules.js';
 
@@ -18,7 +18,7 @@ export function deckContext(g) {
   const pos = hero?.pos || s.party;
   const tile = pos && s.map?.tiles[hkey(pos.q, pos.r)];
   const hp = alive.length ? alive.reduce((a, h) => a + h.hp / Math.max(1, heroDerived(h, s).maxHp), 0) / alive.length : 0;
-  return { act: s.act || 1, threat: s.threat || 0, biome: tile?.b || 'prato', hp, rations: s.rations ?? 0, fallen: s.heroes.length - alive.length };
+  return { act: s.act || 1, threat: s.threat || 0, biome: tile?.b || 'prato', hp, rations: s.rations ?? 0, fallen: s.heroes.length - alive.length, gifts: stanceOf(s).gifts };
 }
 
 // pesi dei quattro mazzi (vedi la scheda tecnica)
@@ -37,7 +37,8 @@ const short = (t, n = 120) => (t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$
 
 function drawEvent(g, ctx, hand) {
   const inHand = new Set(hand.filter((c) => c.type === 'evento').map((c) => c.event));
-  const pool = Object.entries(EVENTS).filter(([id, e]) => !e.special && !inHand.has(id) && (e.acts || [1, 2, 3]).includes(ctx.act))
+  // l'Avversario non ha scene di riposo nel mazzo
+  const pool = Object.entries(EVENTS).filter(([id, e]) => !e.special && !inHand.has(id) && (e.acts || [1, 2, 3]).includes(ctx.act) && (ctx.gifts || !REST_EVENTS.includes(id)))
     .map(([id, e]) => {
       let w = 1;
       if (e.biomes?.includes(ctx.biome)) w *= 2;
@@ -73,8 +74,9 @@ function drawTerrain(g, ctx) {
 }
 
 function drawMishap(g, ctx) {
-  const pool = Object.entries(MISHAPS).map(([id, m]) => {
-    let w = 1;
+  // l'Avversario pesca solo sventure; l'Alleato pende verso i doni
+  const pool = Object.entries(MISHAPS).filter(([, m]) => ctx.gifts || !m.good).map(([id, m]) => {
+    let w = ctx.gifts ? (m.good ? 2 : 0.5) : 1;
     if (m.good) {
       if (m.rest && ctx.hp < 0.5) w *= 3;
       if (m.food && ctx.rations < 3) w *= 3;
@@ -117,6 +119,7 @@ export function masterDawn(g) {
   if (!m?.hand) return;
   m.trame = Math.min(MASTER.trameMax, m.trame + MASTER.trameDay);
   m.combatsToday = 0;
+  m.giftsToday = 0;
   const n = drawUp(g);
   g.log(`🎭 All'alba il Master pesca ${n} ${n === 1 ? 'carta' : 'carte'} (Trame: ${m.trame}).`, 'master');
 }
@@ -127,6 +130,38 @@ function cue(g, card, text, target) {
   m.lastPlay = { seq: ++m.seq, type: card.type, name: card.name, text, target: target || null, icon: CARD_TYPES[card.type].icon };
   g.log(`🎭 Il Master gioca «${card.name}»${target ? ` su ${target}` : ''}.`, 'master');
 }
+
+// ---------------- il lato del Master: pietà, doni, taglia ----------------
+// Regola della pietà (Avversario): con il gruppo allo stremo niente battaglie né ferite
+export function mercy(g) {
+  const st = stanceOf(g.s);
+  return st.mercyHp > 0 && g.aliveHeroes().length > 0 && deckContext(g).hp < st.mercyHp;
+}
+const mercyMsg = (g) => `Regola della pietà: il gruppo è allo stremo (PV medi ${Math.round(deckContext(g).hp * 100)}%, sotto il ${Math.round(stanceOf(g.s).mercyHp * 100)}%). Lascialo respirare.`;
+// controlla che la carta sia ammessa dal lato del Master (prima di pagarla)
+function checkStance(g, card, custom) {
+  const s = g.s, m = s.master, st = stanceOf(s);
+  if (isHarm(card) && mercy(g)) throw mercyMsg(g);
+  if (isGift(card)) {
+    if (!st.gifts) throw 'Un Master avversario non fa doni';
+    if ((m.giftsToday || 0) >= st.giftsPerDay) throw `Al massimo ${st.giftsPerDay} doni al giorno`;
+  }
+  if (custom?.diff?.id === 'mortale') {
+    if (!st.mortalPerAct) throw `Da ${st.name} non si compongono incontri «Mortale»`;
+    if ((m.mortal?.[s.act] || 0) >= st.mortalPerAct) throw 'Un solo incontro «Mortale» per atto';
+  }
+}
+// il prezzo di un dono dell'Alleato: la Cenere Marea avanza
+function payGift(g, trame) {
+  const s = g.s, m = s.master, st = stanceOf(s);
+  if (!st.gifts) return;
+  m.giftsToday = (m.giftsToday || 0) + 1;
+  const inc = Math.max(1, trame) * st.giftThreat;
+  s.threat = Math.min(100, (s.threat || 0) + inc);
+  g.log(`🤝 Ogni dono ha un prezzo: la Cenere Marea avanza (+${inc}%).`, 'threat');
+}
+// opzioni di battaglia per i combattimenti scatenati dal Master
+const combatOpts = (g, card) => ({ ambush: card.key === 'agguato', bounty: stanceOf(g.s).bounty, master: true });
 
 function targetHero(g, heroId) {
   const h = heroId ? g.hero(heroId) : g.activeHero();
@@ -165,6 +200,7 @@ export function masterPlay(g, player, a) {
   }
   const cost = custom ? custom.cost : card.cost;
   if (m.trame < cost) throw `Servono ${cost} Trame (ne hai ${m.trame})`;
+  checkStance(g, card, custom);
   const inCombat = s.phase === 'combat' && s.combat?.phase === 'fight';
   let stage = null;
   if (card.type === 'terreno' && inCombat) {
@@ -189,9 +225,11 @@ export function masterPlay(g, player, a) {
         s.afterCombat = 'map';
         const spec = custom ? custom.enemies : card.key === 'pattuglia' ? card.enemies : COMBAT_CARDS[card.key].spec;
         if (custom) g.log(`🎭 Incontro composto dal Master: difficoltà ${custom.diff.name}.`, 'master');
-        startCombat(g, spec, {});
+        // come ogni battaglia, accorrono i compagni entro 3 caselle; l'Agguato dà ai nemici la prima mossa
+        startCombat(g, spec, combatOpts(g, card));
         if (a.bg && BIOMES[a.bg] && !BIOMES[a.bg].water) s.combat.bg = a.bg;
         m.combatsToday++;
+        if (custom?.diff?.id === 'mortale') { m.mortal ||= {}; m.mortal[s.act] = (m.mortal[s.act] || 0) + 1; }
         break;
       }
       case 'terreno': {
@@ -229,6 +267,7 @@ export function masterPlay(g, player, a) {
   }
   m.trame -= cost;
   m.hand = m.hand.filter((c) => c !== card);
+  if (isGift(card)) payGift(g, cost);
   if (stage === 'master') s.travel.masterUsed = true;
 }
 export const encounterPool = (act) => Object.entries(ENEMIES).filter(([, d]) => d.act === act && !d.boss && !d.tutorial).map(([id]) => id);
@@ -242,6 +281,7 @@ export function masterArm(g, player, a) {
   if (card.type !== 'evento' && card.type !== 'combattimento') throw 'Si preparano solo carte Evento o Combattimento';
   const stage = requireTurn(g, card);
   if (m.trame < card.cost) throw `Servono ${card.cost} Trame (ne hai ${m.trame})`;
+  if (isGift(card)) checkStance(g, card);
   m.armed ||= [];
   if (m.armed.length >= MASTER.armedMax) throw `Al massimo ${MASTER.armedMax} trappole sulla mappa`;
   const tile = s.map.tiles[hkey(a.q, a.r)];
@@ -252,6 +292,7 @@ export function masterArm(g, player, a) {
   if (s.heroes.some((h) => h.pos?.q === a.q && h.pos?.r === a.r)) throw 'Un eroe è già su quella casella';
   m.trame -= card.cost;
   m.hand = m.hand.filter((c) => c !== card);
+  if (isGift(card)) payGift(g, card.cost);
   const hint = String(a.hint || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   m.armed.push({ card, q: a.q, r: a.r, bg: a.bg && BIOMES[a.bg] && !BIOMES[a.bg].water ? a.bg : null, hint: hint || null });
   // ai giocatori non si dice né cosa né dove
@@ -266,8 +307,10 @@ export function triggerTrap(g, h, q, r) {
   const s = g.s, m = s.master;
   const i = m?.armed?.findIndex((x) => x.q === q && x.r === r) ?? -1;
   if (i < 0) return false;
+  const card = m.armed[i].card;
+  // Regola della pietà: la trappola resta muta finché il gruppo è allo stremo
+  if (isHarm(card) && mercy(g)) return false;
   const [trap] = m.armed.splice(i, 1);
-  const card = trap.card;
   s.party = { ...h.pos };
   m.played++;
   m.lastPlay = { seq: ++m.seq, type: card.type, name: card.name, text: `Una trappola del Master scatta su ${h.name}!`, target: h.name, icon: CARD_TYPES.trappola.icon };
@@ -275,10 +318,21 @@ export function triggerTrap(g, h, q, r) {
   if (card.type === 'evento') g.startEvent(card.event, null, h);
   else {
     s.afterCombat = 'map';
-    startCombat(g, card.key === 'pattuglia' ? card.enemies : COMBAT_CARDS[card.key].spec, {});
+    startCombat(g, card.key === 'pattuglia' ? card.enemies : COMBAT_CARDS[card.key].spec, combatOpts(g, card));
     if (trap.bg) s.combat.bg = trap.bg;
   }
   return true;
+}
+
+// il lato del Master si sceglie nella lobby (il Master o l'host)
+export function masterStance(g, player, a) {
+  const s = g.s;
+  if (s.goal !== 'master') throw 'Questa partita non ha un Master';
+  if (!isMaster(g, player) && !player.isHost) throw 'Lo sceglie il Master (o l’host)';
+  if (s.phase !== 'lobby') throw 'Il lato del Master si sceglie prima di iniziare';
+  if (!STANCES[a.stance]) throw 'Lato sconosciuto';
+  s.masterStance = a.stance;
+  g.log(`🎭 Il Master giocherà ${a.stance === 'con' ? 'con il gruppo (Alleato)' : 'contro il gruppo (Avversario)'}.`, 'master');
 }
 
 export function masterPass(g, player) {
@@ -338,6 +392,7 @@ export function masterCheck(g, player, a) {
   const dc = Math.round(Number(a.dc));
   if (!(dc >= 5 && dc <= 25)) throw 'La CD va da 5 a 25';
   const ok = CHECK_OUTCOMES[a.ok] || CHECK_OUTCOMES.nulla, ko = CHECK_OUTCOMES[a.ko] || CHECK_OUTCOMES.nulla;
+  if (mercy(g) && ['danno', 'agguato'].some((k) => a.ok === k || a.ko === k)) throw mercyMsg(g);
   const why = String(a.text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
   s.customEvent = {
     id: 'prova_master', title: `Prova del Master: ${STAT_NAMES[a.stat]}`, art: 'road', master: true,
@@ -429,8 +484,11 @@ export function masterClock(g, player, a) {
 
 // Ricompense su misura: un oggetto scelto per un eroe (2 Trame, una al giorno) o una tappa (un livello, una per atto)
 export function masterReward(g, player, a) {
-  const s = g.s, m = needMaster(g, player);
+  const s = g.s, m = needMaster(g, player), st = stanceOf(s);
   if (s.phase !== 'map') throw 'Le ricompense si danno sulla mappa';
+  // l'Avversario non fa doni: il suo bottino è la taglia sulle battaglie
+  if (!st.gifts) throw 'Un Master avversario non fa ricompense: il gruppo guadagna la taglia sulle sue battaglie';
+  if ((m.giftsToday || 0) >= st.giftsPerDay) throw `Al massimo ${st.giftsPerDay} doni al giorno`;
   if (a.kind === 'level') {
     m.milestones ||= {};
     if (m.milestones[s.act]) throw 'In questo atto hai già concesso una tappa';
@@ -439,6 +497,7 @@ export function masterReward(g, player, a) {
     for (const h of s.heroes) if (h.level < 12) { h.xp = 0; g.levelUp(h); ups.push(`${h.name} → Lv ${h.level}`); }
     m.lastPlay = { seq: ++m.seq, type: 'imprevisto', name: 'Una tappa del viaggio', text: `Il Master premia il gruppo: ${ups.join(', ')}.`, target: null, icon: '🏅' };
     g.log(`🏅 Tappa del Master: il gruppo sale di livello (${ups.join(', ')}).`, 'master');
+    payGift(g, 3);
     return;
   }
   if (a.kind !== 'item') throw 'Ricompensa sconosciuta';
@@ -452,6 +511,7 @@ export function masterReward(g, player, a) {
   s.bag.push(it);
   m.trame -= MASTER.rewardCost;
   m.rewardDay = s.day;
+  payGift(g, MASTER.rewardCost);
   m.lastPlay = { seq: ++m.seq, type: 'imprevisto', name: `Un dono per ${h.name}`, text: `${h.name} trova: ${g.itemLabel(it)}.`, target: h.name, icon: '🎁' };
   g.log(`🎁 Il Master fa trovare a ${h.name}: ${g.itemLabel(it)} (nello zaino del gruppo).`, 'master');
 }

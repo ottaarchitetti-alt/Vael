@@ -1,6 +1,6 @@
 // Strumenti del Master ispirati alla Guida del Dungeon Master: prove improvvisate, Ispirazione, ricompense,
 // tiri segreti, PNG al volo, orologi di progresso, schermo con agganci e note, riepilogo, costruttore di incontri
-import { MASTER, CHECK_OUTCOMES, encounterRating, DIFFICULTIES, ENCOUNTER_MAX, NPC_NAMES, NPC_TRAITS, NPC_VOICES } from '/shared/data/master.js';
+import { MASTER, CHECK_OUTCOMES, encounterRating, DIFFICULTIES, ENCOUNTER_MAX, NPC_NAMES, NPC_TRAITS, NPC_VOICES, stanceOf } from '/shared/data/master.js';
 import { ENEMIES } from '/shared/data/enemies.js';
 import { ITEMS } from '/shared/data/items.js';
 import { STAT_NAMES } from '/shared/rules.js';
@@ -45,12 +45,13 @@ export function renderTableTab(app) {
     <input id="mInspText" maxlength="120" placeholder="Perché? (facoltativo)" value="${esc(ui.mInspText || '')}" data-uikey="mInspText">
     <div class="btnrow"><button data-act="minspire" data-hero="${insp.cur || ''}" ${inspLeft > 0 && !alive.find((h) => h.id === insp.cur)?.inspired ? '' : 'disabled'}>✨ Dai l'Ispirazione</button></div>
   </div>
-  <div class="mt-sec"><h4>🎁 Ricompense su misura</h4>
+  ${!stanceOf(s).gifts ? '<div class="mt-sec"><h4>🎁 Ricompense su misura</h4><p class="mt-hint">Da Avversario non fai doni: il gruppo guadagna la <b>taglia</b> (+25% XP e oro) sulle battaglie che scateni.</p></div>' : `<div class="mt-sec"><h4>🎁 Ricompense su misura <small>doni oggi ${m.giftsToday || 0}/${stanceOf(s).giftsPerDay}</small></h4>
+    <p class="mt-hint">Ogni dono fa avanzare la Cenere Marea (+2% per Trama; la tappa +6%).</p>
     <div class="mt-row"><span>Per</span><div>${rew.html}</div></div>
     <div class="mt-row"><span>Dono</span><select data-uikey="mItem">${items}</select></div>
     <div class="btnrow"><button data-act="mreward" data-kind="item" data-hero="${rew.cur || ''}" ${s.phase === 'map' && m.trame >= MASTER.rewardCost && m.rewardDay !== s.day ? '' : 'disabled'} title="${MASTER.rewardCost} Trame, una al giorno">🎁 Dona (${MASTER.rewardCost} Trame)</button>
       <button data-act="mreward" data-kind="level" ${s.phase === 'map' && !m.milestones?.[s.act] ? '' : 'disabled'} title="Progressione a tappe: una per atto">🏅 Tappa: +1 livello</button></div>
-  </div>
+  </div>`}
   <div class="mt-sec"><h4>🙈 Tiro segreto <small>lo vedi solo tu</small></h4>
     <div class="mt-row"><span>Chi</span><div>${sec.html}</div></div>
     <div class="mt-row"><span>Prova</span><select data-uikey="mSecStat">${Object.entries(STAT_NAMES).map(([k, n]) => opt(k, ui.mSecStat || 'luk', n)).join('')}</select><button data-act="msecret" data-hero="${sec.cur || ''}">Tira</button></div>
@@ -126,13 +127,23 @@ export function renderEncounterBuilder(app) {
   return `<div class="mt-build">
     <div class="mt-row"><span>Nemici</span><div>${encounterPoolClient(s.act).map((id) => `<button class="chip" data-act="menc" data-op="add" data-id="${id}" ${chosen.length >= ENCOUNTER_MAX ? 'disabled' : ''} title="XP ${ENEMIES[id].xp}">+ ${esc(ENEMIES[id].name)}${ENEMIES[id].elite ? ' ★' : ''}</button>`).join('')}</div></div>
     <div class="mt-row"><span>Scelti</span><div>${chosen.length ? chosen.map((id, i) => `<button class="chip sel" data-act="menc" data-op="del" data-i="${i}" title="Togli">${esc(ENEMIES[id].name)} ✕</button>`).join('') : '<small class="muted">Nessuno: si usa la carta così com\'è.</small>'}</div></div>
-    ${chosen.length ? `<div class="mt-diff">${bar}</div><div class="mt-hint">Valore ${r.value} su budget ${r.budget} · ${r.allowed ? `difficoltà <b>${r.diff.name}</b> · costo <b>${r.cost} Trame</b>` : '<b class="bad">oltre Mortale: togli qualche nemico</b>'}</div>` : ''}
+    ${chosen.length ? `<div class="mt-diff">${bar}</div><div class="mt-hint">Valore ${r.value} su budget ${r.budget} · ${r.allowed ? `difficoltà <b>${r.diff.name}</b> · costo <b>${r.cost} Trame</b>` : '<b class="bad">oltre Mortale: togli qualche nemico</b>'}${mortalWhy(s, r) ? ` · <b class="bad">${esc(mortalWhy(s, r))}</b>` : ''}</div>` : ''}
   </div>`;
 }
 export const encounterInfo = (app) => {
   const s = app.state, chosen = app.ui.mEnc || [];
-  return chosen.length ? encounterRating(s.heroes.filter((h) => h.alive).map((h) => h.level), s.act, chosen.map((id) => ENEMIES[id].xp)) : null;
+  if (!chosen.length) return null;
+  const r = encounterRating(s.heroes.filter((h) => h.alive).map((h) => h.level), s.act, chosen.map((id) => ENEMIES[id].xp));
+  return { ...r, stanceWhy: mortalWhy(s, r) };
 };
+// il lato del Master limita gli incontri «Mortale»
+function mortalWhy(s, r) {
+  if (r.diff?.id !== 'mortale') return null;
+  const st = stanceOf(s);
+  if (!st.mortalPerAct) return `Da ${st.name} niente incontri «Mortale»`;
+  if ((s.master?.mortal?.[s.act] || 0) >= st.mortalPerAct) return 'Hai già usato l’incontro «Mortale» di questo atto';
+  return null;
+}
 
 // ---------------- «Nella puntata precedente»: compare a tutti quando il Master lo pubblica ----------------
 export function showRecap(app) {

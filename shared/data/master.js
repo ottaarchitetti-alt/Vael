@@ -18,6 +18,42 @@ export const MASTER = {
   clocksMax: 4, // orologi di progresso al massimo
 };
 
+// ---------------- Il lato del Master: gioca con il gruppo o contro di esso ----------------
+// Ogni lato ha strumenti diversi e un contrappeso, così nessuno dei due rende la partita
+// troppo facile o troppo dura rispetto alla campagna classica.
+export const STANCES = {
+  contro: {
+    name: 'Avversario', icon: '😈', color: '#e0707a',
+    short: 'Il Master gioca contro il gruppo',
+    rules: [
+      'Comanda i nemici in battaglia e dà ai boss le azioni leggendarie.',
+      'Il suo mazzo non ha doni né scene di riposo; non fa ricompense.',
+      'Regola della pietà: con PV medi sotto il 35% non può scatenare battaglie né ferire il gruppo.',
+      'Taglia: le battaglie che scatena danno +25% di XP e oro.',
+      'Incontri «Mortale» una sola volta per atto.',
+    ],
+    mercyHp: 0.35, bounty: 0.25, commands: true, gifts: false, mortalPerAct: 1, nightAmbush: false,
+  },
+  con: {
+    name: 'Alleato', icon: '🤝', color: '#8fb878',
+    short: 'Il Master gioca con il gruppo',
+    rules: [
+      'I nemici combattono da soli; i boss non hanno azioni leggendarie.',
+      'Il mazzo pende verso i doni, ma al massimo 2 doni al giorno (Imprevisti benevoli, riposi, ricompense).',
+      'Ogni dono ha un prezzo: la Cenere Marea avanza del 2% per ogni Trama spesa.',
+      'Gli agguati notturni tornano come nella campagna classica.',
+      'Niente incontri «Mortale»; nessuna taglia sulle battaglie.',
+    ],
+    mercyHp: 0, bounty: 0, commands: false, gifts: true, giftsPerDay: 2, giftThreat: 2, mortalPerAct: 0, nightAmbush: true,
+  },
+};
+export const DEFAULT_STANCE = 'contro';
+export const stanceOf = (s) => STANCES[s?.masterStance] || STANCES[DEFAULT_STANCE];
+// carta «dono»: aiuta il gruppo (conta nel limite giornaliero dell'Alleato)
+export const isGift = (card) => !!(card && ((card.type === 'imprevisto' && card.good) || (card.type === 'evento' && card.rest)));
+// carta che ferisce il gruppo (bloccata dalla Regola della pietà)
+export const isHarm = (card) => !!(card && (card.type === 'combattimento' || (card.type === 'imprevisto' && !card.good && MISHAPS[card.key]?.fx?.some(([t, v]) => t === 'hp' && v < 0))));
+
 // I quattro mazzi. w = peso base nella scelta del mazzo da cui pescare.
 export const CARD_TYPES = {
   evento: { name: 'Evento', icon: '📜', color: '#e0c890', w: 3, desc: 'Una scena narrativa con scelte e prove: il gruppo vota.' },

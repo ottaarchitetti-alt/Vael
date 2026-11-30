@@ -390,10 +390,22 @@ Tone mapping ACES Filmic · esposizione 1.05 · ombre PCF morbide 2048² · pixe
   <p>Modalità «Gioco con il Master» (menu iniziale, oppure <code>goal: 'master'</code> nella lobby): fino a 4 eroi guidati dai giocatori e <strong>un solo Master</strong> per stanza, che non guida eroi. Il ruolo si prende nella lobby con <code>master_claim</code> e si lascia con <code>master_release</code>. Chi ha eroi non può diventare Master e al Master non si possono assegnare eroi. La partita è sempre online, perché la mano va tenuta nascosta. Il codice è in <code>server/master.js</code> (regole), <code>shared/data/master.js</code> (carte e costanti) e <code>client/js/ui/master.js</code> (interfaccia).</p>
   <h3>Cosa cambia rispetto alla campagna</h3>
   <ul>
-    <li>Gli <strong>incontri casuali</strong> durante il cammino e gli <strong>agguati notturni</strong> sono spenti: le battaglie le propone il Master. Restano i punti d'interesse della mappa e la storia dei tre atti.</li>
+    <li>Gli <strong>incontri casuali</strong> durante il cammino e gli <strong>agguati notturni</strong> sono spenti con il Master Avversario: le battaglie le propone lui (con il Master Alleato gli agguati notturni restano). Restano i punti d'interesse della mappa e la storia dei tre atti.</li>
     <li>Il Master <strong>non vota</strong>: <code>Game.voters()</code> esclude il suo id, e la votazione si chiude quando hanno votato tutti gli altri giocatori connessi.</li>
     <li>Il Master vede tutta la mappa, anche le caselle non scoperte (solo nel suo client: il server non cambia <code>rev</code>). Ha anche la «vista d'insieme», che allontana la camera sul centro della mappa.</li>
   </ul>
+  <h3>Il lato del Master: Alleato o Avversario</h3>
+  <p>Nella lobby il Master (o l'host) sceglie se giocare <strong>contro</strong> il gruppo o <strong>con</strong> il gruppo (<code>state.masterStance</code>, regole in <code>STANCES</code> di <code>shared/data/master.js</code>). Ogni lato ha un contrappeso, così nessuno dei due si allontana troppo dalla difficoltà della campagna classica.</p>
+  <table>
+    <tr><th></th><th>😈 Avversario (<code>contro</code>, predefinito)</th><th>🤝 Alleato (<code>con</code>)</th></tr>
+    <tr><td>Nemici in battaglia</td><td>Li comanda lui, con azioni leggendarie dei boss</td><td>Agiscono da soli, niente azioni leggendarie</td></tr>
+    <tr><td>Mazzo</td><td>Niente Imprevisti benevoli né eventi di riposo</td><td>Imprevisti benevoli ×2, avversi ×0,5</td></tr>
+    <tr><td>Doni e ricompense</td><td>Vietati</td><td>Al massimo 2 al giorno; ognuno fa avanzare la Cenere Marea del 2% per Trama (la tappa +6%)</td></tr>
+    <tr><td>Freno</td><td><strong>Regola della pietà</strong>: con PV medi sotto il 35% niente battaglie, Imprevisti che feriscono o prove con esito «Ferita»/«Agguato»; le trappole di battaglia restano mute</td><td>Tornano gli agguati notturni casuali</td></tr>
+    <tr><td>Bottino</td><td><strong>Taglia</strong>: le battaglie del Master danno +25% XP e oro</td><td>Normale</td></tr>
+    <tr><td>Incontri «Mortale»</td><td>Uno per atto</td><td>Vietati</td></tr>
+  </table>
+  <p>La carta <strong>Agguato</strong> dà ai nemici la prima mossa (<code>ambush</code>). Come ogni battaglia, quelle del Master (carte e trappole) coinvolgono tutti gli eroi entro <code>BATTLE_RANGE</code> (3) caselle, e il registro dice chi accorre.</p>
   <h3>Mazzi, mano e Trame</h3>
   <p>Quattro mazzi: <b>Evento</b> (uno degli eventi casuali dell'atto, scelto sull'eroe indicato), <b>Combattimento</b> (Agguato con i nemici del bioma, Pattuglia con nemici già noti, Campione Oscuro d'élite; il Master sceglie anche lo sfondo), <b>Terreno</b> (cambia il bioma di una casella o di un'area di raggio 1; durante una battaglia cambia lo sfondo) e <b>Imprevisto</b> (doni e sventure immediati, come cure, razioni, passi in più o in meno, Cenere Marea).</p>
 <div class="formula">mano massima 5 · all'inizio 5 carte e 3 Trame

@@ -1,5 +1,5 @@
 // Interfaccia del Master: mano di carte, bersagli, vista della mappa; avviso ai giocatori quando gioca una carta
-import { CARD_TYPES, MASTER } from '/shared/data/master.js';
+import { CARD_TYPES, MASTER, stanceOf, isGift, isHarm } from '/shared/data/master.js';
 import { BIOMES } from '/shared/data/mythic.js';
 import { hkey } from '/shared/rules.js';
 import { esc } from './util.js';
@@ -15,6 +15,10 @@ export const masterTurn = (s) => (s.phase === 'map' && (s.travel?.stage === 'mas
 function blocked(app, c, arm = false) {
   const s = app.state, m = s.master;
   if (m.trame < c.cost) return `Servono ${c.cost} Trame`;
+  const st = stanceOf(s);
+  if (isGift(c) && !st.gifts) return 'Un Master avversario non fa doni';
+  if (isGift(c) && (m.giftsToday || 0) >= st.giftsPerDay) return `Già ${st.giftsPerDay} doni oggi`;
+  if (isHarm(c) && !arm && mercyOn(s)) return 'Regola della pietà: il gruppo è allo stremo';
   const fight = s.phase === 'combat' && s.combat?.phase === 'fight';
   if (c.type === 'terreno' && fight && !arm) return null;
   if (s.phase !== 'map') return c.type === 'terreno' ? 'Si gioca sulla mappa o in battaglia' : 'Si gioca durante il viaggio';
@@ -26,6 +30,8 @@ function blocked(app, c, arm = false) {
   if (c.type === 'combattimento' && m.combatsToday >= MASTER.combatPerDay) return 'Già una battaglia oggi';
   return null;
 }
+// Regola della pietà (Avversario): PV medi del gruppo sotto la soglia
+export const mercyOn = (s) => { const st = stanceOf(s); return st.mercyHp > 0 && s.master?.ctx && s.master.ctx.hp < st.mercyHp; };
 const canArm = (c) => c.type === 'evento' || c.type === 'combattimento';
 
 function cardHtml(app, c) {
@@ -70,7 +76,7 @@ function targetBox(app, c) {
     <input id="mHint" maxlength="120" placeholder="Indizio per chi passa accanto (facoltativo): «l'erba è calpestata di fresco»" value="${esc(app.ui.mHint || '')}" data-uikey="mHint">
     <p class="mt-hint">Chi fa la Vedetta vicino alla trappola può scoprirla e disinnescarla.</p>`;
   return `<div class="mtarget">${body}
-    ${(() => { const enc = c.type === 'combattimento' && app.ui.mBuild ? encounterInfo(app) : null; const encWhy = enc && (!enc.allowed ? 'Incontro oltre Mortale' : s.master.trame < enc.cost ? `Servono ${enc.cost} Trame` : null);
+    ${(() => { const enc = c.type === 'combattimento' && app.ui.mBuild ? encounterInfo(app) : null; const encWhy = enc && (!enc.allowed ? 'Incontro oltre Mortale' : enc.stanceWhy || (s.master.trame < enc.cost ? `Servono ${enc.cost} Trame` : null));
       return `<div class="btnrow">${needsTile || arming ? '' : `<button class="primary" data-act="mplay" data-uid="${c.uid}" data-hero="${tgt || ''}" ${why || encWhy ? `disabled title="${esc(encWhy || why)}"` : ''}>Gioca la carta${enc?.allowed ? ` (${enc.cost} Trame)` : ''}</button>`}`; })()}
     ${canArm(c) && !arming ? `<button data-act="marm" data-uid="${c.uid}" ${armWhy ? `disabled title="${esc(armWhy)}"` : ''} title="Nascondi la carta su una casella">🕸 Trappola</button>` : ''}
     <button class="ghost" data-act="mdiscard" data-uid="${c.uid}" title="La carta lascia la mano; all'alba ne peschi un'altra">Scarta</button>
@@ -100,18 +106,21 @@ export function renderMasterPanel(app) {
   if (!m || !['map', 'combat', 'event', 'town', 'camp'].includes(s.phase)) return '';
   if (!iAmMaster(app)) {
     const p = app.players.find((x) => x.id === m.pid);
-    return `<div class="mpanel mini-wrap"><div class="mini" title="Il Master sceglie eventi, battaglie e terreni">🎭 <b>${esc(p?.name || m.name || 'Master')}</b>${p && !p.connected ? ' <small>(disconnesso)</small>' : ''}<span>${m.handCount ?? 0} carte · ${m.trame ?? 0} Trame${m.armedCount ? ` · 🕸 ${m.armedCount}` : ''}</span></div>${renderClocksPublic(m.clocks)}</div>`;
+    const st = stanceOf(s);
+    return `<div class="mpanel mini-wrap"><div class="mini" title="${esc(st.short)}: ${esc(st.rules.join(' '))}">${st.icon} <b>${esc(p?.name || m.name || 'Master')}</b>${p && !p.connected ? ' <small>(disconnesso)</small>' : ''}<span><i class="m-side" style="--sc:${st.color}">${st.name}</i> ${m.handCount ?? 0} carte · ${m.trame ?? 0} Trame${m.armedCount ? ` · 🕸 ${m.armedCount}` : ''}</span></div>${renderClocksPublic(m.clocks)}</div>`;
   }
   if (!m.hand) return '';
   const sel = m.hand.find((c) => c.uid === app.ui.mSel);
   const odds = m.odds ? Object.entries(m.odds).map(([k, v]) => `<span title="${esc(CARD_TYPES[k].name)}">${CARD_TYPES[k].icon} ${v}%</span>`).join('') : '';
   const ctx = m.ctx;
+  const st = stanceOf(s);
   return `<div class="mpanel ${app.ui.mMin ? 'min' : ''}">
-    <div class="mp-head"><b>🎭 Il Master</b>
+    <div class="mp-head"><b title="${esc(st.rules.join(' '))}">${st.icon} Il Master</b>
       <span class="mp-trame" title="Trame: ne guadagni ${MASTER.trameDay} a ogni alba, al massimo ${MASTER.trameMax}">${pips(m.trame, MASTER.trameMax)}</span>
       <button class="ghost small" data-act="mmin" title="Riduci">${app.ui.mMin ? '▸' : '–'}</button></div>
     ${app.ui.mMin ? '' : `
-    <div class="mp-sub">Trame ${m.trame}/${MASTER.trameMax} · battaglie oggi ${m.combatsToday}/${MASTER.combatPerDay} · mano ${m.hand.length}/${MASTER.handMax}</div>
+    <div class="mp-sub"><i class="m-side" style="--sc:${st.color}" title="${esc(st.rules.join(' '))}">${st.icon} ${st.name}</i> Trame ${m.trame}/${MASTER.trameMax} · battaglie oggi ${m.combatsToday}/${MASTER.combatPerDay} · mano ${m.hand.length}/${MASTER.handMax}${st.gifts ? ` · doni oggi ${m.giftsToday || 0}/${st.giftsPerDay}` : ''}</div>
+    ${mercyOn(s) ? `<div class="mp-mercy" title="Finché i PV medi restano sotto il ${Math.round(st.mercyHp * 100)}% non puoi scatenare battaglie né ferire il gruppo; le trappole di battaglia restano mute.">🕊 Regola della pietà: il gruppo è allo stremo (PV medi ${Math.round(ctx.hp * 100)}%)</div>` : ''}
     <div class="mp-view">
       <button class="chip ${app.ui.mAll !== false ? 'sel' : ''}" data-act="mall" title="Mostra anche le caselle che il gruppo non ha ancora scoperto">👁 Tutta la mappa</button>
       <button class="chip" data-act="moverview" title="Allontana la visuale e inquadra la mappa intera">🗺 Vista d'insieme</button>
@@ -125,7 +134,8 @@ export function renderMasterPanel(app) {
     ${app.ui.mTab === 'orologi' ? renderClocksTab(app) : ''}
     ${app.ui.mTab === 'schermo' ? renderScreenTab(app) : ''}
     ${(app.ui.mTab || 'carte') === 'carte' ? `
-    ${s.phase === 'combat' && s.combat?.phase === 'fight' ? `<div class="mp-fight">⚔ Nemici: <b>${s.combat.masterAuto ? 'automatici' : 'li comandi tu'}</b>
+    ${s.phase === 'combat' && s.combat?.phase === 'fight' && !st.commands ? '<div class="mp-fight">⚔ Da Alleato i nemici combattono da soli.</div>' : ''}
+    ${s.phase === 'combat' && s.combat?.phase === 'fight' && st.commands ? `<div class="mp-fight">⚔ Nemici: <b>${s.combat.masterAuto ? 'automatici' : 'li comandi tu'}</b>
       <button class="chip ${s.combat.masterAuto ? '' : 'sel'}" data-act="eautotoggle">${s.combat.masterAuto ? '🎭 Riprendi il comando' : '⚙ Automatici'}</button></div>` : ''}
     ${odds ? `<div class="mp-odds" title="Probabilità del prossimo mazzo da cui pescherai${ctx ? ` — bioma: ${BIOMES[ctx.biome]?.name}, PV medi ${Math.round(ctx.hp * 100)}%, Cenere ${ctx.threat}%` : ''}"><small>Prossima pesca</small>${odds}</div>` : ''}
     <div class="mp-hand">${m.hand.length ? m.hand.map((c) => cardHtml(app, c) + (c === sel ? targetBox(app, c) : '')).join('') : '<p class="muted small">Mano vuota: all\'alba peschi di nuovo.</p>'}</div>

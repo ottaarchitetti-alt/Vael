@@ -14,9 +14,9 @@ import { TUTORIAL_STORY, TUTORIAL_EVENTS, TUTORIAL_HEROES, TUTORIAL_ENDING } fro
 import { MYTHIC, BIOMES, ACTS, FACTIONS } from '../shared/data/mythic.js';
 import { heroDerived, checkBonus, xpToNext, MAX_LEVEL, MAX_HEROES, SLOTS, hkey, STAT_NAMES, itemPrice, JOURNEY, hexDist } from '../shared/rules.js';
 import { isMaster, masterSetup, masterDawn, masterPlay, masterDiscard, masterView, masterSay, masterCanAct, masterArm, masterPass, triggerTrap,
-  masterCheck, masterAdv, masterInspire, useInspiration, xCard, masterClock, masterReward, masterSecret, masterNotes, masterRecap, spotTraps, trapHints } from './master.js';
+  masterCheck, masterAdv, masterInspire, useInspiration, xCard, masterClock, masterReward, masterSecret, masterNotes, masterRecap, spotTraps, trapHints, masterStance } from './master.js';
 import { HOOKS } from '../shared/data/heroes.js';
-import { MASTER } from '../shared/data/master.js';
+import { MASTER, stanceOf } from '../shared/data/master.js';
 
 const PLAYER_COLORS = ['#ffb547', '#7fd4ff', '#b58bff', '#7dff9a', '#ff7a8a', '#e8e0c8'];
 const allEvents = (id, s) => EVENTS[id] || STORY_EVENTS[id] || TUTORIAL_EVENTS[id] || (s?.customEvent?.id === id ? s.customEvent : null);
@@ -328,6 +328,7 @@ export class Game {
       case 'master_say': masterSay(this, player, a); break;
       case 'master_arm': masterArm(this, player, a); break;
       case 'master_pass': masterPass(this, player); break;
+      case 'master_stance': masterStance(this, player, a); break;
       case 'master_check': masterCheck(this, player, a); break;
       case 'master_adv': masterAdv(this, player, a); break;
       case 'master_inspire': masterInspire(this, player, a); break;
@@ -380,7 +381,9 @@ export class Game {
         this.clearTimers();
         const heroes = s.phase === 'gameover' || s.phase === 'ending' ? [] : [];
         const keepMaster = s.goal === 'master' && s.master ? { pid: s.master.pid, name: s.master.name } : null;
+        const keepStance = s.masterStance;
         this.s = this.lobbyState();
+        if (keepStance) this.s.masterStance = keepStance;
         this.s.heroes = heroes;
         this.s.master = keepMaster;
         this.log('Ritorno alla lobby.', 'sys');
@@ -660,10 +663,17 @@ export class Game {
     if (!alive.length || s.threat >= 100) return;
     this.log(`Giorno ${s.day}: apre il cammino ${this.activeHero().name}, il più rapido.`, 'info');
     if (s.day % 5 === 0) this.autosave();
-    // con il Master non ci sono agguati notturni casuali: i combattimenti li propone lui
-    if (s.master) { masterDawn(this); s.master.inspToday = 0; this.openMasterTurn('dawn'); }
-    if (s.tutorial || s.master) return;
-    // agguato notturno: colpisce l'eroe nella posizione più esposta
+    // con il Master Avversario non ci sono agguati notturni casuali: i combattimenti li propone lui.
+    // Con il Master Alleato la notte resta pericolosa come nella campagna classica.
+    if (s.master) { masterDawn(this); s.master.inspToday = 0; }
+    const ambushes = !s.tutorial && (!s.master || stanceOf(s).nightAmbush);
+    const ambushed = ambushes && this.nightAmbush(alive, ved);
+    // se la notte finisce in battaglia, il Master salta l'alba di oggi
+    if (s.master && !ambushed) this.openMasterTurn('dawn');
+  }
+  // agguato notturno: colpisce l'eroe nella posizione più esposta. true = è scattato
+  nightAmbush(alive, ved) {
+    const s = this.s;
     const exposed = alive.map((h) => {
       const tile = s.map.tiles[hkey(h.pos.q, h.pos.r)];
       const bd = BIOMES[tile.b];
@@ -674,7 +684,9 @@ export class Game {
       s.party = { ...exposed.h.pos };
       s.afterCombat = 'map';
       startCombat(this, 'random', { ambush: true });
+      return true;
     }
+    return false;
   }
   // ---- turno del Master (modalità Master) ----
   // stage 'master' = reazione dopo un eroe (una carta); 'dawn' = alba (Terreno, Imprevisti, trappole)

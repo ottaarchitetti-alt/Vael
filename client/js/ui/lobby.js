@@ -2,6 +2,7 @@
 import { CLASSES, SKILLS } from '/shared/data/classes.js';
 import { TRAITS, LOOK, HERO_NAMES, HAIR_STYLES, BEARDS, ACCESSORIES, DEFAULT_LOOK } from '/shared/data/heroes.js';
 import { LORE } from '/shared/data/mythic.js';
+import { STANCES, DEFAULT_STANCE } from '/shared/data/master.js';
 import { heroDerived, STAT_ABBR, STATS, MAX_HEROES } from '/shared/rules.js';
 import { heroPortrait, heroStrip } from '../render/rig.js';
 import { esc, nl2p } from './util.js';
@@ -53,6 +54,14 @@ export function renderLobby(app) {
   const SC = 4;
   const st = heroStrip(preview, an, an === 'guard' ? 1 : 12, SC); // fotogrammi presi dalla marionetta animata
 
+  // il lato del Master: con il gruppo (Alleato) o contro (Avversario); lo scelgono il Master o l'host
+  const stance = state.masterStance || DEFAULT_STANCE;
+  const canStance = iAmMaster || isHost;
+  const stancePick = `<div class="m-stance">
+      <div class="ms-pick">${Object.entries(STANCES).map(([k, st]) => `<button class="ms-opt ${stance === k ? 'sel' : ''}" style="--sc:${st.color}" data-act="master_stance" data-stance="${k}" ${canStance ? '' : 'disabled'} title="${esc(st.short)}"><b>${st.icon} ${st.name}</b><small>${esc(st.short)}</small></button>`).join('')}</div>
+      <ul class="ms-rules">${STANCES[stance].rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+      ${canStance ? '' : '<p class="muted small">Il lato lo scelgono il Master o l’host.</p>'}
+    </div>`;
   const masterRole = masterMode ? `
     <div class="panel master-role">
       <h3>🎭 Il Master</h3>
@@ -60,6 +69,7 @@ export function renderLobby(app) {
       ${iAmMaster ? '<button data-act="master_release">Lascia il ruolo</button>'
         : !mstP || !mstP.connected ? `<button class="primary" data-act="master_claim" ${myHeroes ? 'disabled title="Rimuovi prima i tuoi eroi"' : ''}>🎭 Diventa Master</button>${myHeroes ? '<p class="muted small">Il Master non guida eroi: rimuovi prima i tuoi.</p>' : ''}`
           : isHost ? '<button class="ghost" data-act="master_release">Togli il ruolo</button>' : ''}
+      ${stancePick}
       <p class="muted small">Un solo Master per stanza, fino a 4 eroi per il gruppo.</p>
     </div>` : '';
 
@@ -75,9 +85,10 @@ export function renderLobby(app) {
       </ul>
       <p>Hai <b>3 Trame</b> all'inizio e ne guadagni <b>3 a ogni alba</b> (al massimo 6); a ogni alba peschi fino ad avere <b>5 carte</b>. Il mazzo pende secondo l'atto, la Cenere Marea, il bioma dove si trova l'eroe di turno e lo stato del gruppo: con pochi PV arrivano più carte di riposo e meno battaglie.</p>
       <p>Sulla mappa giochi nel <b>tuo turno</b>: all'alba prepari la giornata (Terreno, Imprevisti, trappole nascoste) e dopo ogni eroe puoi reagire con una carta o passare.</p>
-      <p>In battaglia <b>comandi tu i nemici</b>: a ogni loro turno scegli mossa e bersaglio (hai 45 secondi, poi agiscono d'istinto). Con la <b>voce del Master</b> narri frasi che compaiono a tutto il tavolo.</p>
+      ${stance === 'contro' ? '<p>Giochi <b>contro il gruppo</b>: in battaglia <b>comandi tu i nemici</b> (45 secondi per turno, poi agiscono d’istinto) e dai ai boss le <b>azioni leggendarie</b>.</p>' : '<p>Giochi <b>con il gruppo</b>: in battaglia i nemici combattono da soli, tu guidi la storia e scegli quando concedere un dono, sapendo che ogni dono fa avanzare la Cenere Marea.</p>'}
+      <p>Con la <b>voce del Master</b> narri frasi che compaiono a tutto il tavolo. Il lato che hai scelto si vede nel riquadro «Il Master» qui a fianco.</p>
       <p>Nel pannello trovi anche gli strumenti di un vero master: <b>prove improvvisate</b> con vantaggio e svantaggio, <b>Ispirazione</b>, <b>costruttore di incontri</b>, <b>orologi di progresso</b>, PNG al volo, ricompense su misura, tiri segreti e note. Ai boss dai tu le <b>azioni leggendarie</b>.</p>
-      <p class="muted small">Gli incontri casuali sono spenti: le battaglie le scegli tu. Vedi tutta la mappa, anche dove il gruppo non è ancora arrivato.</p>
+      <p class="muted small">${stance === 'contro' ? 'Gli incontri casuali sono spenti: le battaglie le scegli tu.' : 'Gli agguati notturni restano attivi come nella campagna classica.'} Vedi tutta la mappa, anche dove il gruppo non è ancora arrivato.</p>
     </div>`;
 
   const creator = `

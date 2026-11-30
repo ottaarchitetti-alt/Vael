@@ -3,7 +3,7 @@ import { SKILLS, CLASSES, weaponSkill } from '../shared/data/classes.js';
 import { ENEMIES, ENCOUNTERS } from '../shared/data/enemies.js';
 import { ITEMS } from '../shared/data/items.js';
 import { MYTHIC } from '../shared/data/mythic.js';
-import { MASTER, LEGENDARY } from '../shared/data/master.js';
+import { MASTER, LEGENDARY, stanceOf } from '../shared/data/master.js';
 import { reveal } from './mapgen.js';
 import { heroDerived, heroSkills, STATUSES, ELEMENTS, hexDist } from '../shared/rules.js';
 
@@ -110,12 +110,16 @@ export function startCombat(g, spec, opts = {}) {
   arrangeGrid(heroes);
   s.combat = {
     id: `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`, seq: 0, round: 0, units: [...heroes, ...enemies], order: [], turn: -1, active: null,
-    phase: 'fight', boss: !!opts.boss, onWin: opts.onWin || null, ambush: !!opts.ambush,
+    phase: 'fight', boss: !!opts.boss, onWin: opts.onWin || null, ambush: !!opts.ambush, bounty: opts.bounty || 0,
     bg: tile?.b || 'prato', last: null, summonUsed: false, concerts: [], lastHero: null, rewards: null, nextId: enemies.length,
     bossLine: opts.boss ? ENEMIES[ids[0]].lines?.[0] : null,
   };
   s.phase = 'combat';
-  g.log(opts.boss ? `⚔ Scontro con ${ENEMIES[ids[0]].name}!` : `⚔ Battaglia! ${enemies.map((e) => e.name).join(', ')}`, 'combat');
+  g.log(opts.boss ? `⚔ Scontro con ${ENEMIES[ids[0]].name}!` : `⚔ ${opts.ambush ? 'Agguato' : 'Battaglia'}! ${enemies.map((e) => e.name).join(', ')}`, 'combat');
+  // chi accorre: i compagni entro BATTLE_RANGE caselle entrano nello scontro
+  const near = inBattle.filter((h) => h.alive && h.pos && hexDist(h.pos, s.party) > 0);
+  if (near.length) g.log(`🏃 Accorrono in aiuto: ${near.map((h) => h.name).join(', ')}.`, 'info');
+  if (opts.bounty) g.log(`💰 Taglia del Master: questa battaglia vale +${Math.round(opts.bounty * 100)}% di XP e oro.`, 'master');
   newRound(g);
 }
 
@@ -569,7 +573,8 @@ function checkBossPhase(g) {
 // ---------------- Nemici guidati dal Master ----------------
 function masterCommands(g) {
   const s = g.s, m = s.master;
-  return !!(m?.pid && g.players[m.pid]?.connected && !s.combat?.masterAuto);
+  // da Alleato il Master non comanda i nemici: combattono da soli
+  return !!(m?.pid && g.players[m.pid]?.connected && !s.combat?.masterAuto && stanceOf(s).commands);
 }
 // abilità che il nemico può usare adesso (stesse regole dell'IA)
 export function enemySkills(c, u) {
@@ -724,6 +729,8 @@ function victory(g) {
   }
   if (s.mythic === 'sale') gold = Math.round(gold * 1.25);
   gold = Math.round(gold * (1 + 0.15 * (s.act - 1)));
+  // taglia del Master Avversario: rischio in più, bottino in più
+  if (c.bounty) { xp = Math.round(xp * (1 + c.bounty)); gold = Math.round(gold * (1 + c.bounty)); }
   s.gold += gold;
   for (const it of items) s.bag.push(it);
   // riporta PV/PM sugli eroi
