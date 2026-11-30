@@ -176,13 +176,30 @@ function define(kind, v) {
       break;
     }
     case 'beacon': case 'beaconLit': {
-      add(cyl(0.16, 0.24, 0.95, 6), '#8a8890', {}, 0.08);
-      add(cyl(0.24, 0.24, 0.06, 6), '#5a5058', { p: [0, 0.95, 0] });
-      for (let i = 0; i < 4; i++) add(box(0.04, 0.22, 0.04), '#5a5058', { p: [Math.cos(i * Math.PI / 2 + 0.4) * 0.17, 1.01, Math.sin(i * Math.PI / 2 + 0.4) * 0.17] });
-      add(cone(0.26, 0.2, 6), '#3a3036', { p: [0, 1.23, 0] });
-      add(box(0.06, 0.12, 0.02), '#2a2228', { p: [0, 0, 0.2] });
-      if (kind === 'beaconLit') { glow(ico(0.11, 1), '#ffe08a', { p: [0, 1.12, 0] }); anim = 'flicker'; }
-      else add(ico(0.1, 0), '#4a4248', { p: [0, 1.12, 0] });
+      // faro dell'Ordine: zoccolo di pietra, torre rastremata a fasce color ruggine, ballatoio con
+      // ringhiera, camera della lanterna a montanti e cupola di ferro annerito
+      const lit = kind === 'beaconLit';
+      add(cyl(0.27, 0.3, 0.1, 8), '#5e5a62', {}, 0.1);
+      for (let i = 0; i < 5; i++) add(dodeca(0.06), '#6a6670', { p: [Math.cos(i * 1.3 + 0.5) * 0.3, 0.03, Math.sin(i * 1.3 + 0.5) * 0.3] }, 0.1);
+      add(cyl(0.14, 0.21, 0.9, 8), '#8a8690', { p: [0, 0.1, 0] }, 0.07);
+      for (const [y, r] of [[0.3, 0.2], [0.58, 0.175]]) add(cyl(r - 0.008, r, 0.09, 8), lit ? '#7a3a2a' : '#4e3a36', { p: [0, y, 0] }, 0.05);
+      add(box(0.08, 0.16, 0.03), '#2a2228', { p: [0, 0.1, 0.19] });
+      add(box(0.11, 0.025, 0.04), '#5a5058', { p: [0, 0.26, 0.19] });
+      // feritoie sul fianco, all'altezza giusta del fusto rastremato
+      for (const y of [0.48, 0.76]) (lit ? glow : add)(box(0.02, 0.06, 0.04), lit ? '#a8602a' : '#1e1a20', { p: [0.21 - 0.07 * (y - 0.1) / 0.9, y, 0] });
+      // ballatoio
+      add(cyl(0.22, 0.17, 0.05, 8), '#4a4450', { p: [0, 1.0, 0] });
+      for (let i = 0; i < 8; i++) add(box(0.018, 0.08, 0.018), '#3a3036', { p: [Math.cos(i * Math.PI / 4) * 0.2, 1.05, Math.sin(i * Math.PI / 4) * 0.2] });
+      add(new THREE.TorusGeometry(0.2, 0.01, 3, 8), '#3a3036', { p: [0, 1.13, 0], r: [Math.PI / 2, 0, Math.PI / 8] }, 0);
+      // camera della lanterna: vetro (acceso o spento) tra sei montanti
+      if (lit) glow(cyl(0.1, 0.1, 0.2, 6), '#ffd27a', { p: [0, 1.05, 0] });
+      else add(cyl(0.1, 0.1, 0.2, 6), '#2a2430', { p: [0, 1.05, 0] }, 0.04);
+      for (let i = 0; i < 6; i++) add(box(0.022, 0.22, 0.022), '#2e2830', { p: [Math.cos(i * Math.PI / 3) * 0.105, 1.04, Math.sin(i * Math.PI / 3) * 0.105] });
+      add(cyl(0.13, 0.13, 0.025, 6), '#2e2830', { p: [0, 1.25, 0] });
+      add(cone(0.13, 0.13, 6), '#3a3036', { p: [0, 1.275, 0] });
+      add(cyl(0.008, 0.008, 0.08, 4), '#2e2830', { p: [0, 1.4, 0] });
+      add(ico(0.022), '#5a5058', { p: [0, 1.48, 0] });
+      if (lit) anim = 'beacon';
       break;
     }
     case 'crystal': {
@@ -274,14 +291,95 @@ export function prop(kind, v = 0) {
   if (e.glow) { const m = new THREE.Mesh(e.glow, GLOW); g.add(m); g.userData.glow = m; }
   g.userData.anim = e.anim;
   g.userData.seed = Math.random() * 10;
+  if (e.anim === 'beacon') beaconFx(g);
   return g;
 }
 
-// Piccole animazioni: fiamme che tremolano, cristalli che pulsano
+// ---------- effetti del faro acceso ----------
+// Fiamma, fascio rotante, alone e faville: geometrie e materiali condivisi fra tutti i fari,
+// le faville si muovono interamente nella GPU (un solo uniforme di tempo per tutti).
+const LAMP_Y = 1.15 * PROP_SCALE; // centro della camera della lanterna
+let BFX = null;
+function beaconShared() {
+  if (BFX) return BFX;
+  const add = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false };
+  // fiamma: due punte sovrapposte con la base al centro della lanterna, così il tremolio non la sposta
+  const flame = mergeGeometries([part(cone(0.06, 0.14, 5), '#ff9a3a', { p: [0, -0.05, 0] }, 0), part(cone(0.035, 0.1, 5), '#fff2b0', { p: [0, -0.04, 0] }, 0)]);
+  flame.scale(PROP_SCALE, PROP_SCALE, PROP_SCALE);
+  // fascio: tronco di cono aperto lungo +X, caldo alla sorgente e nero (= invisibile in additivo) in fondo
+  const L = 3.4, beam = new THREE.CylinderGeometry(0.62, 0.09, L, 8, 1, true); // stretto alla lente, largo in fondo
+  beam.translate(0, L / 2, 0); beam.rotateZ(-Math.PI / 2);
+  const bc = new Float32Array(beam.attributes.position.count * 3), warm = new THREE.Color('#ffc870'), tmp = new THREE.Color();
+  for (let i = 0; i < beam.attributes.position.count; i++) {
+    tmp.copy(warm).multiplyScalar(Math.max(0, 1 - beam.attributes.position.getX(i) / L) * 0.42);
+    bc.set([tmp.r, tmp.g, tmp.b], i * 3);
+  }
+  beam.setAttribute('color', new THREE.BufferAttribute(bc, 3));
+  const beamGeo = mergeGeometries([beam, beam.clone().rotateY(Math.PI)]); // due fasci contrapposti, come una lente girevole
+  // alone: cerchi concentrici a gradini (niente sfumatura liscia, resta «a pixel»)
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const x = c.getContext('2d');
+  [[16, 0.10], [12, 0.18], [8, 0.32], [5, 0.55], [3, 0.9]].forEach(([r, a]) => { x.fillStyle = `rgba(255,190,100,${a})`; x.beginPath(); x.arc(16, 16, r, 0, Math.PI * 2); x.fill(); });
+  const haloTex = new THREE.CanvasTexture(c);
+  haloTex.magFilter = haloTex.minFilter = THREE.NearestFilter; haloTex.generateMipmaps = false; haloTex.colorSpace = THREE.SRGBColorSpace;
+  // faville: ogni punto ha un seme; il vertex shader le fa salire a spirale e le ricicla
+  const N = 10, sp = new THREE.BufferGeometry(), seeds = new Float32Array(N);
+  for (let i = 0; i < N; i++) seeds[i] = i / N + Math.random() * 0.07;
+  sp.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  sp.setAttribute('seed', new THREE.BufferAttribute(seeds, 1));
+  sp.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, LAMP_Y + 0.8, 0), 1.6);
+  const sparkMat = new THREE.ShaderMaterial({
+    ...add, uniforms: { uTime: { value: 0 } },
+    vertexShader: `attribute float seed; uniform float uTime; varying float vLife;
+      void main() {
+        float ph = fract(uTime * 0.32 + seed * 7.13);
+        float a = seed * 40.0 + ph * 5.0;
+        vec3 p = vec3(cos(a) * (0.12 + ph * 0.35), ${LAMP_Y.toFixed(2)} + 0.1 + ph * 1.7, sin(a) * (0.12 + ph * 0.35));
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vLife = 1.0 - ph;
+        gl_PointSize = (2.0 + 2.0 * vLife) * (130.0 / -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `varying float vLife;
+      void main() {
+        vec3 c = mix(vec3(0.55, 0.12, 0.04), vec3(1.0, 0.78, 0.35), vLife);
+        gl_FragColor = vec4(c * vLife, 1.0);
+      }`,
+  });
+  BFX = {
+    flame, beamGeo, sparks: sp, sparkMat,
+    flameMat: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+    beamMat: new THREE.MeshBasicMaterial({ ...add, vertexColors: true, side: THREE.DoubleSide }),
+    haloMat: new THREE.SpriteMaterial({ ...add, map: haloTex, opacity: 0.85 }),
+  };
+  return BFX;
+}
+function beaconFx(g) {
+  const B = beaconShared();
+  const flame = new THREE.Mesh(B.flame, B.flameMat); flame.position.y = LAMP_Y;
+  const beam = new THREE.Mesh(B.beamGeo, B.beamMat); beam.position.y = LAMP_Y; beam.rotation.z = -0.1; // appena chinato verso terra
+  const pivot = new THREE.Group(); pivot.add(beam); // il perno gira su Y, il fascio resta inclinato
+  const halo = new THREE.Sprite(B.haloMat); halo.position.y = LAMP_Y;
+  const sparks = new THREE.Points(B.sparks, B.sparkMat);
+  beam.renderOrder = halo.renderOrder = sparks.renderOrder = 2;
+  g.add(flame, pivot, halo, sparks);
+  g.userData.fx = { flame, pivot, halo };
+}
+
+// Piccole animazioni: fiamme che tremolano, cristalli che pulsano, fari che spazzano la cenere
 export function animateProp(g, t) {
+  const k = g.userData.seed;
+  if (g.userData.anim === 'beacon') {
+    const { flame, pivot, halo } = g.userData.fx;
+    const f = Math.sin(t * 13 + k) * 0.12 + Math.sin(t * 7.3 + k) * 0.08;
+    flame.scale.set(1 - f * 0.4, 1 + f * 1.5, 1 - f * 0.4);
+    pivot.rotation.y = t * 0.9 + k; // giro lento e costante della lente
+    halo.scale.setScalar(1.5 * (1 + Math.sin(t * 2.1 + k) * 0.08 + f * 0.3));
+    BFX.sparkMat.uniforms.uTime.value = t;
+    return;
+  }
   const gm = g.userData.glow;
   if (!gm) return;
-  const k = g.userData.seed;
   if (g.userData.anim === 'flicker') gm.scale.set(1, 1 + Math.sin(t * 13 + k) * 0.12 + Math.sin(t * 7.3 + k) * 0.08, 1);
   else if (g.userData.anim === 'shimmer') { gm.position.y = Math.sin(t * 1.6 + k) * 0.04; gm.rotation.y = t * 0.4 + k; }
 }

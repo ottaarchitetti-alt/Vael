@@ -379,7 +379,7 @@ export class WorldView {
       case 'town': add('house', 0, -0.36, -0.3, 0.52); add('house', 1, 0.36, -0.32, 0.48); add('house', 2, 0.4, 0.3, 0.44); add('fire', 0, -0.36, 0.32, 0.5); entry.light = { color: '#ffb547', i: 3 }; break;
       case 'merchant': add('cart', 0, -0.1, -0.1, 0.6); add('lantern', 0, 0.42, 0.25, 0.6); entry.light = { color: '#ffd27a', i: 3 }; break;
       case 'camp': add('tent', 0, -0.25, -0.25, 0.6); add('fire', 0, 0.35, 0.3, 0.55); entry.light = { color: '#ff8a3a', i: 3, flicker: true }; break;
-      case 'beacon': add(poi.lit ? 'beaconLit' : 'beacon', 0, 0, 0, 0.75); if (poi.lit) entry.light = { color: '#ffd27a', i: 5 }; break;
+      case 'beacon': add(poi.lit ? 'beaconLit' : 'beacon', 0, 0, 0, 0.75); if (poi.lit) entry.light = { color: '#ffd27a', i: 5, h: 2.2, flicker: true }; break; // la luce parte dalla lanterna in cima
       case 'crystal': add('crystal', 0, 0, 0, 0.75); entry.light = { color: '#7fd4ff', i: 4 }; break;
       case 'shrine': add('shrine', 0, 0, 0, 0.7); entry.light = { color: '#fff2b0', i: 2.5 }; break;
       case 'den': add('cave', 0, 0, -0.1, 0.62); add('bones', 0, 0.42, 0.38, 0.55); break;
@@ -845,7 +845,7 @@ export class WorldView {
       const it = srcs[i];
       if (!it) { l.intensity = 0; return; }
       const gp = it.s.entry.group.position;
-      l.position.set(gp.x, it.s.entry.poiGroup.position.y + 1.0 * DS, gp.z + 0.3 * S);
+      l.position.set(gp.x, it.s.entry.poiGroup.position.y + (it.s.h ?? 1.0) * DS, gp.z + 0.3 * S);
       l.color.set(it.s.color);
       l.intensity = (this.lampK ?? 1) * it.s.i * 9 * (it.s.flicker ? 0.85 + Math.sin(t * 13 + i) * 0.1 + Math.sin(t * 7.3) * 0.08 : 1);
     });
