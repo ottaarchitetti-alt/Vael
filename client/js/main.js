@@ -1,7 +1,7 @@
 // Ceneri di Vael — client
 import { Engine } from './render/engine.js';
 import { WorldView, reachable, pathTo } from './render/world.js';
-import { BattleView } from './render/battle.js';
+import { BattleView } from './render/battle2d.js';
 import { showD20 } from './render/dice.js';
 import { Net } from './net.js';
 import { SKILLS, weaponSkill } from '/shared/data/classes.js';
@@ -25,6 +25,12 @@ import { MASTER } from '/shared/data/master.js';
 import { showRecap, randomNpc } from './ui/mastertools.js';
 
 const $ = (id) => document.getElementById(id);
+// l'altezza reale delle schede del gruppo (cambia con la larghezza dello schermo) decide dove stanno
+// i pannelli sopra di esse: così il pannello del turno e i comandi di battaglia non le coprono mai
+new ResizeObserver(() => {
+  const h = $('party').offsetHeight;
+  if (h) document.documentElement.style.setProperty('--party-h', h + 'px');
+}).observe($('party'));
 const params = new URLSearchParams(location.search);
 const net = new Net();
 const engine = new Engine($('gl'));
@@ -36,7 +42,7 @@ document.body.appendChild(tooltip);
 // pannello del Master (mano di carte) e avviso delle carte giocate
 const masterUi = document.createElement('div');
 masterUi.id = 'masterui';
-$('ui').appendChild(masterUi);
+$('leftcol').appendChild(masterUi);
 
 const app = {
   state: null, players: [], me: null, ui: { questMin: (() => { try { return !!localStorage.getItem('vael_qmin'); } catch { return false; } })() }, ping: 0, invite: null, code: null, engine,
@@ -172,6 +178,8 @@ function render() {
   $('coach').innerHTML = app.ui.modal ? '' : renderCoach(app);
   updateLog();
   $('bottom').innerHTML = app.ui.modal ? '' : s.phase === 'map' ? renderTravel(app) : s.phase === 'abyss' ? renderAbyss(app) : '';
+  // altezza del pannello del turno: sugli schermi stretti il diario si alza sopra di esso
+  document.documentElement.style.setProperty('--bottom-h', ($('bottom').firstElementChild?.offsetHeight || 0) + 'px');
   // vista 3D
   if (s.phase === 'combat' && s.combat) {
     useView(battle);
@@ -203,11 +211,18 @@ function render() {
   $('modal').innerHTML = modal;
   $('modal').classList.toggle('on', !!modal);
   const ns = $('modal').querySelector('.modal-box'); if (ns) ns.scrollTop = scroll;
+  // l'animazione d'ingresso solo quando la finestra si apre, non a ogni aggiornamento (voti, acquisti...)
+  if (ns && app.ui.modalPhase === s.phase) ns.classList.add('still');
+  app.ui.modalPhase = modal ? s.phase : null;
   // finestre utente (scheda, menu)
   keepFocus(() => {
     if (app.ui.modal === 'sheet') $('center').innerHTML = `<div class="dim" data-act="close_modal"></div>${renderSheet(app)}`;
     else if (app.ui.modal === 'menu') $('center').innerHTML = `<div class="dim" data-act="close_modal"></div>${renderMenu(app)}`;
     else $('center').innerHTML = '';
+    // come sopra: la scheda o il menu si animano solo all'apertura
+    const win = $('center').querySelector('.modal-box');
+    if (win && app.ui.winOpen === app.ui.modal) win.classList.add('still');
+    app.ui.winOpen = win ? app.ui.modal : null;
   });
   // dado d20
   const e = s.event;

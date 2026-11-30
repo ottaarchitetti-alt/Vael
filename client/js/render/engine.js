@@ -39,16 +39,39 @@ const Grade = {
       c.rgb = (c.rgb - 0.5) * 1.08 + 0.5;
       float v = distance(vUv, vec2(0.5, 0.48));
       c.rgb *= 1.0 - smoothstep(0.35, 0.95, v) * vignette;
-      c.rgb += (rand(vUv * (time + 1.0)) - 0.5) * 0.035;
       c.rgb = mix(c.rgb, flashColor, flash);
       gl_FragColor = c;
     }`,
 };
 
+// Quantizzazione a 15 bit (32 livelli per canale, come la palette SNES) con retinatura ordinata 4×4.
+// Gira dopo l'OutputPass, quindi lavora sui colori già in sRGB.
+const Retro = {
+  uniforms: { tDiffuse: { value: null }, levels: { value: 32 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float levels; varying vec2 vUv;
+    float bayer(vec2 p){
+      int x = int(mod(p.x, 4.0)), y = int(mod(p.y, 4.0)), i = x + y * 4;
+      float m[16]; m[0]=0.;m[1]=8.;m[2]=2.;m[3]=10.;m[4]=12.;m[5]=4.;m[6]=14.;m[7]=6.;m[8]=3.;m[9]=11.;m[10]=1.;m[11]=9.;m[12]=15.;m[13]=7.;m[14]=13.;m[15]=5.;
+      for (int k = 0; k < 16; k++) if (k == i) return m[k] / 16.0;
+      return 0.0;
+    }
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      float n = levels - 1.0;
+      c.rgb = floor(c.rgb * n + bayer(gl_FragCoord.xy)) / n;
+      gl_FragColor = vec4(clamp(c.rgb, 0.0, 1.0), 1.0);
+    }`,
+};
+
+// Scala dei pixel della mappa: la scena 3D viene disegnata a bassa risoluzione e ingrandita
+// a pixel netti (circa 340 righe), così diorama e sprite parlano la stessa lingua dei 16 bit.
+const pixelScale = () => Math.max(2, Math.round(window.innerHeight / 340));
+
 export class Engine {
   constructor(canvasEl) {
     this.renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -67,6 +90,10 @@ export class Engine {
     this.composer.addPass(this.tsV);
     this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
+    this.retro = new ShaderPass(Retro);
+    this.composer.addPass(this.retro);
+    // niente sfocatura tilt-shift: in pixel art impasterebbe i pixel
+    this.tsH.enabled = false; this.tsV.enabled = false;
     this.clock = new THREE.Clock();
     this.updaters = new Set();
     this.flashT = 0;
@@ -78,7 +105,6 @@ export class Engine {
   }
   applyQuality() {
     const low = this.quality === 'bassa';
-    this.renderer.setPixelRatio(low ? 1 : Math.min(window.devicePixelRatio, 1.5));
     this.bloom.enabled = !low;
     this.renderer.shadowMap.enabled = !low;
     this.resize();
@@ -102,9 +128,11 @@ export class Engine {
   flash(color = '#ffffff', strength = 0.6) { this.grade.uniforms.flashColor.value.set(color); this.flashT = strength; }
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    const pr = 1 / pixelScale();
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    const pr = this.renderer.getPixelRatio();
     for (const p of [this.tsH, this.tsV]) p.uniforms.res.value.set(w * pr, h * pr);
     if (this.view) { this.view.camera.aspect = w / h; this.view.camera.updateProjectionMatrix(); this.view.onResize?.(w, h); }
   }
@@ -117,6 +145,7 @@ export class Engine {
     this.grade.uniforms.time.value = t % 100;
     if (this.flashT > 0) { this.flashT = Math.max(0, this.flashT - dt * 2.5); }
     this.grade.uniforms.flash.value = this.flashT;
+    if (this.view.noRender) return; // la vista disegna da sé (battaglia 2D)
     this.composer.render();
   }
 }

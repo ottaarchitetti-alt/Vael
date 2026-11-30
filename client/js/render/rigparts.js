@@ -6,6 +6,7 @@ import { ITEMS } from '/shared/data/items.js';
 import { ENEMIES } from '/shared/data/enemies.js';
 import { DEFAULT_LOOK, TRANSFORMS } from '/shared/data/heroes.js';
 import { canvas, P } from './pixel.js';
+import { chibiDef } from './chibi.js';
 
 // ---------- colore «da pixel artist» ----------
 // Le ombre non sono solo più scure: virano verso il viola-blu freddo; le luci verso il giallo caldo.
@@ -64,7 +65,7 @@ function inkFinish(x, w, h) {
 // Sprite PNG opzionali: rig.js li carica da /assets/sprites/manifest.json e li registra qui
 export const OVERRIDES = new Map(); // chiave «cartella/pezzo» -> tela
 
-function part(w, h, pivot, draw, key) {
+export function part(w, h, pivot, draw, key) {
   const ov = key && OVERRIDES.get(key);
   if (ov) return { canvas: ov, w: ov.width, h: ov.height, pivot: [Math.round(ov.width * pivot[0] / w), Math.round(ov.height * pivot[1] / h)] };
   const [c, x] = canvas(w, h);
@@ -74,12 +75,12 @@ function part(w, h, pivot, draw, key) {
 }
 
 // ---------- pennelli con ombreggiatura a tre toni ----------
-function sbox(p, c, x, y, w, h) {
+export function sbox(p, c, x, y, w, h) {
   p.r(c, x, y, w, h);
   p.r(shade(c, 0.2), x, y, w, 1); p.r(shade(c, 0.12), x, y + 1, 1, h - 1);
   p.r(shade(c, -0.2), x + w - 2, y + 1, 2, h - 1); p.r(shade(c, -0.32), x, y + h - 1, w, 1);
 }
-function sell(p, c, cx, cy, rx, ry) {
+export function sell(p, c, cx, cy, rx, ry) {
   p.e(shade(c, -0.22), cx + 1, cy + 1, rx, ry);
   p.e(c, cx, cy, rx, ry);
   p.e(shade(c, 0.18), cx - Math.ceil(rx / 3), cy - Math.ceil(ry / 3), Math.max(1, Math.floor(rx / 2)), Math.max(1, Math.floor(ry / 2)));
@@ -93,13 +94,14 @@ export function heroSpec(hero) {
   const L = cls.look;
   const look = { ...DEFAULT_LOOK, ...(hero.look || {}) };
   const tf = (hero.transforms || []).map((t) => TRANSFORMS[t]?.look);
-  const wtype = hero.equip?.weapon ? ITEMS[hero.equip.weapon.base]?.wtype || cls.weapon : cls.weapon;
+  const item = hero.equip?.weapon ? ITEMS[hero.equip.weapon.base] : null;
+  const wtype = item?.wtype || cls.weapon;
   return {
     key: `hero/${hero.cls}`, kind: 'humanoid',
     skin: look.skin, hair: look.hair, hairStyle: look.hairStyle, eyes: tf.includes('mothEye') ? '#d080ff' : look.eyes, beard: look.beard,
     cloth: look.cloth || L.cloak, trim: L.trim, outfit: L.outfit,
     head: look.acc === 'classe' ? CLASS_HEAD[hero.cls] : look.acc === 'nessuno' ? null : look.acc,
-    weapon: wtype, glow: hero.cls === 'arcanista' ? '#8fe3ff' : hero.cls === 'custode' ? '#fff2b0' : '#ffd27a',
+    weapon: wtype, wtier: item?.tier || 1, wel: item?.el || null, glow: hero.cls === 'arcanista' ? '#8fe3ff' : hero.cls === 'custode' ? '#fff2b0' : '#ffd27a',
     cloak: !['robe', 'cleric'].includes(L.outfit), quiver: !!L.quiver, tf,
   };
 }
@@ -117,13 +119,13 @@ export function enemySpec(id) {
   const d = ENEMIES[id];
   const [a, b, c] = d.pal;
   const fam = ENEMY_FAMILY[d.kind] || 'slime';
-  const base = { key: `enemy/${id}`, kind: fam, sub: d.kind, pal: d.pal, size: d.size || 1 };
+  const base = { key: `enemy/${id}`, kind: fam, sub: d.kind, pal: d.pal, size: d.size || 1, enemy: true };
   if (fam !== 'humanoid') return base;
   return { ...base, hair: '#2a2228', hairStyle: 'rasati', eyes: '#1a1418', beard: 'nessuna', tf: [], ...ENEMY_HUMANOID[d.kind](a, b, c) };
 }
 
 // ---------- poligoni a pixel pieni (niente sfumature del browser) ----------
-function poly(p, c, pts) {
+export function poly(p, c, pts) {
   const x = p.x; x.fillStyle = c;
   const ys = pts.map((q) => q[1]);
   for (let y = Math.floor(Math.min(...ys)); y <= Math.ceil(Math.max(...ys)); y++) {
@@ -137,7 +139,7 @@ function poly(p, c, pts) {
   }
 }
 // pieghe di stoffa: una linea d'ombra con un filo di luce accanto
-function fold(p, c, x0, y0, x1, y1) { p.l(shade(c, -0.24), x0, y0, x1, y1); p.l(shade(c, 0.1), x0 - 1, y0, x1 - 1, y1); }
+export function fold(p, c, x0, y0, x1, y1) { p.l(shade(c, -0.24), x0, y0, x1, y1); p.l(shade(c, 0.1), x0 - 1, y0, x1 - 1, y1); }
 
 // ---------- testa (pivot alla base del collo) ----------
 function drawHead(s) {
@@ -336,7 +338,7 @@ function drawCloak(s) {
     p.r(s.trim, 0, 29, 6, 2); p.r(shade(c, 0.15), 3, 1, 3, 1);
   }, s.key && `${s.key}/cloak`);
 }
-function sleeveColor(s) { return s.tf?.includes('glassArm') ? '#9fe8ff' : s.outfit === 'plate' ? (s.steel || '#a8aeb8') : s.outfit === 'hood' ? '#3a3440' : s.cloth; }
+export function sleeveColor(s) { return s.tf?.includes('glassArm') ? '#9fe8ff' : s.outfit === 'plate' ? (s.steel || '#a8aeb8') : s.outfit === 'hood' ? '#3a3440' : s.cloth; }
 function drawArmUpper(s) {
   return part(9, 13, [4, 2], (p) => {
     const c = sleeveColor(s);
@@ -569,7 +571,7 @@ export function humanoidDef(s) {
   parts.push({ name: 'armU', parent: 'torso', at: [-5, 18], z: 3, ...drawArmUpper(s) });
   parts.push({ name: 'armL', parent: 'armU', at: [0, -10], z: 3.2, ...drawArmLower(s) });
   parts.push({ name: 'weapon', parent: 'armL', at: [0, -11], z: 2.9, ...drawWeapon(s.weapon, s) });
-  const def = { family: 'humanoid', weapon: s.weapon, parts, height: hipY + 46, glow: s.glow, key: s.key };
+  const def = { family: 'humanoid', fig: true, pix: s, enemy: !!s.enemy, spec: s, weapon: s.weapon, parts, height: hipY + 46, neckY: hipY + 20, glow: s.glow, key: s.key };
   if (s.weapon === 'arco') def.alt = { weapon: drawWeapon('arcoTeso', s) };
   return def;
 }
@@ -595,7 +597,8 @@ function flyerDef(s) {
   return { family: 'flyer', ghost, parts, height: ghost ? 44 : 50 };
 }
 
-export function rigDefForHero(hero) { return humanoidDef(heroSpec(hero)); }
+// gli eroi usano le proporzioni «chibi» dei JRPG 16-bit (chibi.js); i nemici umanoidi restano realistici
+export function rigDefForHero(hero) { return chibiDef(heroSpec(hero)); }
 export function rigDefForEnemy(id) {
   const s = enemySpec(id);
   const def = s.kind === 'humanoid' ? humanoidDef(s) : s.kind === 'beast' ? beastDef(s) : s.kind === 'flyer' ? flyerDef(s)

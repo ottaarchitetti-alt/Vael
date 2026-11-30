@@ -61,7 +61,7 @@ export function renderCoach(app) {
     return `<div class="coach min"><button class="coach-head" data-act="coach_min">📖 Guida <small>${done}/${TIPS.length}</small> ▾</button></div>`;
   }
   return `<div class="coach ${tip ? 'has-tip' : ''}">
-    <div class="coach-head"><span>📖 Guida del tutorial</span><small>${done}/${TIPS.length} argomenti</small><button class="ghost small" data-act="coach_min" title="Riduci">▴</button></div>
+    <div class="coach-head"><span>📖 Guida</span><small title="Argomenti letti">${done}/${TIPS.length} letti</small><button class="ghost small" data-act="coach_min" title="Riduci">▴</button></div>
     ${tip ? `<div class="coach-tip"><h4>${esc(tip.title)}</h4><p>${tip.text}</p><button class="primary small" data-act="coach_ok" data-id="${tip.id}">Ho capito</button></div>`
       : '<p class="muted small coach-idle">Continua a giocare: un nuovo suggerimento comparirà quando servirà.</p>'}
     <details class="coach-list"><summary>Tutti gli argomenti</summary><ul>${TIPS.map((t) => `<li class="${seen.has(t.id) ? 'done' : ''}"><button class="linkish" data-act="coach_open" data-id="${t.id}">${seen.has(t.id) ? '✔' : '○'} ${esc(t.title)}</button></li>`).join('')}</ul></details>

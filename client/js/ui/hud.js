@@ -30,24 +30,29 @@ export function renderTop(app) {
   const act = ACTS[s.act];
   const fate = Array.from({ length: s.fateMax }, (_, i) => `<span class="flame ${i < s.fate ? 'on' : ''}" style="--d:${(i * 0.37).toFixed(2)}s"><i></i></span>`).join('');
   const th = s.threat;
+  const alive = s.heroes.filter((h) => h.alive).length;
+  // ogni indicatore: icona, valore grande, etichetta piccola sotto — leggibile a colpo d'occhio
+  const stat = (icon, val, label, title, cls = '') => `<div class="stat ${cls}" title="${title}"><span class="stat-ic">${icon}</span><span class="stat-tx"><b>${val}</b><small>${label}</small></span></div>`;
+  const title = s.endless ? '🕳 Abisso Senza Fondo' : s.tutorial ? '📖 Tutorial' : esc(act?.name || '');
+  const sub = s.endless ? `Piano ${s.endless.floor} · record ${Math.max(s.endless.best || 0, s.endless.floor)}` : `${s.tutorial ? 'La prova dei Viandanti · ' : ''}Giorno ${s.day}`;
   return `
     <div class="topbar">
-      <div class="tb-left"><div class="act">${s.endless ? '🕳 Abisso Senza Fondo' : s.tutorial ? '📖 Tutorial — La prova dei Viandanti' : esc(act?.name || '')}</div><div class="day">${s.endless ? `Piano ${s.endless.floor} · record ${Math.max(s.endless.best || 0, s.endless.floor)}` : `Giorno ${s.day}`}${s.mythic ? ` · <span style="color:${MYTHIC[s.mythic].color}">${MYTHIC[s.mythic].icon} ${MYTHIC[s.mythic].name}</span>` : ''}</div></div>
+      <div class="tb-left"><div class="act" title="${title}">${title}</div><div class="day">${sub}${s.mythic ? ` · <span style="color:${MYTHIC[s.mythic].color}">${MYTHIC[s.mythic].icon} ${MYTHIC[s.mythic].name}</span>` : ''}</div></div>
       <div class="tb-center">
         ${s.endless ? '' : `<div class="threat ${th >= 75 ? 'dire' : ''}" title="Cenere Marea: avanza ogni giorno e con alcune scelte. A 100% la partita è persa. Accendete i Fari per respingerla.">
           ${hourglass(th)}
-          <div class="th-body"><div class="th-label">Cenere Marea <b>${th}%</b></div>
+          <div class="th-body"><div class="th-label"><span>Cenere Marea</span><b>${th}%</b></div>
           <div class="th-bar"><div class="th-fill" style="width:${th}%"></div>${[25, 50, 75].map((x) => `<i style="left:${x}%"></i>`).join('')}</div></div>
         </div>`}
-        <div class="fate" title="Scintille del Fato (${s.fate}/${s.fateMax}): risorsa condivisa per ritirare i dadi, evocare e sfuggire alla morte"><small>Fato</small>${fate}</div>
-        <div class="res" title="Oro">🪙 ${s.gold}</div>
-        ${s.endless ? '' : `<div class="res ${s.rations < s.heroes.filter((h) => h.alive).length ? 'low' : ''}" title="Razioni: ogni eroe ne mangia una a fine giornata">🍖 ${s.rations}</div>`}
-        ${s.crystals ? `<div class="res" title="Cristalli risvegliati: sbloccano i mestieri secondari">💎 ${s.crystals}</div>` : ''}
+        <div class="fate" title="Scintille del Fato (${s.fate}/${s.fateMax}): risorsa condivisa per ritirare i dadi, evocare e sfuggire alla morte"><span class="flames">${fate}</span><small>Fato ${s.fate}/${s.fateMax}</small></div>
+        ${stat('🪙', s.gold, 'Oro', 'Oro')}
+        ${s.endless ? '' : stat('🍖', s.rations, 'Razioni', `Razioni: ogni eroe ne mangia una a fine giornata (${alive} a sera)`, s.rations < alive ? 'low' : '')}
+        ${s.crystals ? stat('💎', s.crystals, 'Cristalli', 'Cristalli risvegliati: sbloccano i mestieri secondari') : ''}
       </div>
       <div class="tb-right">
         <div class="plist">${app.players.map((p) => `<span class="pdot ${p.connected ? '' : 'off'}" style="background:${p.color}" title="${esc(p.name)}${p.connected ? '' : ' (disconnesso)'}">${esc(p.name[0] || '?')}</span>`).join('')}</div>
         ${s.mode === 'local' ? '' : `<span class="ping ${app.ping > 200 ? 'bad' : ''}">${app.ping} ms</span>`}
-        <button class="icon" data-act="menu" title="Menu">☰</button>
+        <button class="icon menu-btn" data-act="menu" title="Menu (salva, invita, guida)">☰ <span>Menu</span></button>
       </div>
     </div>`;
 }

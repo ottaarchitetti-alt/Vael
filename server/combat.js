@@ -65,6 +65,20 @@ function heroUnit(g, hero) {
   return u;
 }
 
+// Griglia di battaglia: per schieramento 2 file × 3 corsie. Ognuno va nella fila preferita finché c'è posto;
+// chi non entra passa all'altra fila. Ogni lato ha al massimo 6 unità (4 eroi, 5 nemici vivi), quindi tutti trovano casella.
+export function arrangeGrid(units) {
+  const rows = [[], []];
+  for (const u of units) { const r = u.row ? 1 : 0; (rows[r].length < 3 ? rows[r] : rows[1 - r]).push(u); }
+  rows.forEach((list, r) => list.forEach((u, i) => { u.row = r; u.lane = i % 3; }));
+}
+// prima casella libera: fila preferita, poi l'altra (occupano posto anche gli eroi a terra, che restano visibili)
+function freeCell(c, side, preferRow, except) {
+  const taken = c.units.filter((x) => x.side === side && x !== except && (side === 'hero' || x.alive)).map((x) => x.row * 3 + x.lane);
+  for (const r of [preferRow, 1 - preferRow]) for (const l of [0, 1, 2]) if (!taken.includes(r * 3 + l)) return { row: r, lane: l };
+  return null;
+}
+
 export function startCombat(g, spec, opts = {}) {
   const s = g.s;
   const tile = s.map.tiles[`${s.party.q},${s.party.r}`];
@@ -81,7 +95,7 @@ export function startCombat(g, spec, opts = {}) {
   }
   ids.forEach((id, i) => enemies.push(enemyUnit(g, id, i, ENEMIES[id].boss ? { hpMul, guardMinus } : {})));
   // corsie
-  for (const row of [0, 1]) enemies.filter((e) => e.row === row).forEach((e, i) => { e.lane = i % 3; });
+  arrangeGrid(enemies);
   const heroes = inBattle.map((h) => heroUnit(g, h));
   // legami: bonus se il partner è in battaglia
   for (const hu of heroes) {
@@ -93,7 +107,7 @@ export function startCombat(g, spec, opts = {}) {
       if (type === 'amanti') hu.healPct += 10;
     }
   }
-  for (const row of [0, 1]) heroes.filter((e) => e.row === row).forEach((e, i) => { e.lane = i % 3; });
+  arrangeGrid(heroes);
   s.combat = {
     id: `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`, seq: 0, round: 0, units: [...heroes, ...enemies], order: [], turn: -1, active: null,
     phase: 'fight', boss: !!opts.boss, onWin: opts.onWin || null, ambush: !!opts.ambush,
@@ -280,10 +294,17 @@ export function heroAction(g, player, a) {
       return done();
     }
     case 'move': {
-      u.row = u.row ? 0 : 1;
+      // cambia fila; se l'altra fila è piena scambia il posto con chi sta nella sua stessa corsia
+      const to = u.row ? 0 : 1;
+      const cell = freeCell(c, 'hero', to, u);
+      if (cell && cell.row === to) { u.row = to; u.lane = cell.lane; }
+      else {
+        const mate = c.units.find((x) => x.side === 'hero' && x !== u && x.row === to && x.lane === u.lane) || c.units.find((x) => x.side === 'hero' && x !== u && x.row === to);
+        [mate.row, mate.lane, u.row, u.lane] = [u.row, u.lane, to, mate.lane];
+        const mh = g.s.heroes.find((h) => h.id === mate.heroId);
+        if (mh) mh.row = mate.row;
+      }
       hero.row = u.row;
-      const same = alive(c, 'hero').filter((x) => x.row === u.row && x.id !== u.id);
-      u.lane = [0, 1, 2].find((l) => !same.some((x) => x.lane === l)) ?? 0;
       c.last = { seq: ++c.seq, actor: u.id, name: u.row ? 'Arretra' : 'Avanza', results: [] };
       return done();
     }
@@ -511,16 +532,16 @@ function steal(g, t, better, results) {
   } else results.push({ id: t.id, stealFail: true });
 }
 
-function summonMinions(g, u, results) {
+export function summonMinions(g, u, results) {
   const c = g.s.combat;
   const d = ENEMIES[u.enemyId];
   const n = Math.min(2, 5 - alive(c, 'enemy').length);
   for (let i = 0; i < n; i++) {
     const id = g.rng.pick(d.minions || ['cenerario']);
     const m = enemyUnit(g, id, c.nextId++);
-    m.row = 1;
-    const used = alive(c, 'enemy').filter((x) => x.row === 1).map((x) => x.lane);
-    m.lane = [0, 1, 2].find((l) => !used.includes(l)) ?? i;
+    const cell = freeCell(c, 'enemy', 1, null); // i rinforzi arrivano in retrovia, se c'è posto
+    if (!cell) break;
+    m.row = cell.row; m.lane = cell.lane;
     m.acted = true;
     c.units.push(m);
     results.push({ id: m.id, summoned: true });

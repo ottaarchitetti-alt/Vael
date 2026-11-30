@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Galleria sprite</title>
+  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&display=swap" rel="stylesheet">
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+  </script>
+  <style>
+    :root { --bg: #14122a; --ink: #e8e8f8; --muted: #9098c8; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink); font-family: 'Pixelify Sans', monospace; }
+    h1 { margin: 0 0 4px; font-size: 1.4rem; }
+    h2 { font-size: 1rem; color: var(--muted); margin: 22px 0 8px; border-bottom: 2px solid #2a2a5a; padding-bottom: 4px; }
+    p { color: var(--muted); margin: 0 0 12px; font-size: .85rem; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .cell { background: #24305a; border-radius: 4px; padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .cell small { font-size: .7rem; color: var(--muted); }
+    .frames { display: flex; gap: 2px; align-items: flex-end; }
+    canvas { image-rendering: pixelated; display: block; }
+    label { font-size: .8rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <h1>Galleria sprite</h1>
+  <p>Tutti gli eroi e i nemici come appaiono in battaglia, fotogramma per fotogramma. <label>Zoom <select id="zoom"><option>2</option><option selected>3</option><option>4</option></select></label></p>
+  <div id="out"></div>
+  <script type="module">
+    import { bake } from '/js/render/battle2d.js';
+    import { heroDef, enemyDef } from '/js/render/rig.js';
+    import { CLASSES } from '/shared/data/classes.js';
+    import { ENEMIES } from '/shared/data/enemies.js';
+    import { ITEMS } from '/shared/data/items.js';
+    import { HAIR_STYLES, BEARDS, ACCESSORIES, TRANSFORMS, LOOK } from '/shared/data/heroes.js';
+    import { renderHero, heroPoses } from '/js/render/pix3d.js';
+    import { heroSpec } from '/js/render/rigparts.js';
+
+    const out = document.getElementById('out');
+    const zoomSel = document.getElementById('zoom');
+    const ANIMS_HERO = ['idle', 'walk', 'attack', 'cast', 'hurt', 'guard', 'ko', 'cheer'];
+    const ANIMS_ENEMY = ['idle', 'attack', 'cast', 'hurt'];
+
+    // ritaglia il fotogramma al contenuto, così le celle restano compatte
+    function trimmed(src, Z) {
+      const x = src.getContext('2d'), d = x.getImageData(0, 0, src.width, src.height).data;
+      let x0 = src.width, y0 = src.height, x1 = 0, y1 = 0;
+      for (let y = 0; y < src.height; y++) for (let X = 0; X < src.width; X++) if (d[(y * src.width + X) * 4 + 3]) { x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      if (x1 < x0) return document.createElement('canvas');
+      const c = document.createElement('canvas'); c.width = (x1 - x0 + 1) * Z; c.height = (y1 - y0 + 1) * Z;
+      const cx = c.getContext('2d'); cx.imageSmoothingEnabled = false;
+      cx.drawImage(src, x0, y0, x1 - x0 + 1, y1 - y0 + 1, 0, 0, c.width, c.height);
+      return c;
+    }
+    function cell(title, def, anims, Z, onlyFirst = false) {
+      const el = document.createElement('div'); el.className = 'cell';
+      const fr = document.createElement('div'); fr.className = 'frames';
+      for (const a of anims) { const set = bake(def, a); for (const f of onlyFirst ? set.frames.slice(0, 1) : set.frames) fr.appendChild(trimmed(f, Z)); }
+      el.appendChild(fr);
+      const s = document.createElement('small'); s.textContent = title; el.appendChild(s);
+      return el;
+    }
+    function section(title, note) {
+      const h = document.createElement('h2'); h.textContent = title; out.appendChild(h);
+      if (note) { const p = document.createElement('p'); p.textContent = note; out.appendChild(p); }
+      const r = document.createElement('div'); r.className = 'row'; out.appendChild(r); return r;
+    }
+    const hero = (cls, look = {}, extra = {}) => ({ id: 'x', cls, look: { acc: 'classe', ...look }, transforms: [], ...extra });
+
+    function render() {
+      out.innerHTML = '';
+      const Z = +zoomSel.value;
+      let r8 = section('8 direzioni (mappa)', 'attesa e passo, girando attorno all’eroe di 45° alla volta');
+      for (const c of Object.keys(CLASSES)) {
+        const spec = heroSpec(hero(c));
+        const el = document.createElement('div'); el.className = 'cell';
+        const fr = document.createElement('div'); fr.className = 'frames';
+        for (let k = 0; k < 8; k++) fr.appendChild(trimmed(renderHero(spec, heroPoses(spec, k % 2 ? 'walk' : 'idle')[k % 2 ? 1 : 0], (k * Math.PI) / 4, 0.55), Z));
+        el.appendChild(fr); const sm = document.createElement('small'); sm.textContent = CLASSES[c].name; el.appendChild(sm); r8.appendChild(el);
+      }
+      let r = section('Classi — tutte le animazioni', 'attesa · passo · attacco · magia · colpito · guardia · KO · esultanza');
+      for (const c of Object.keys(CLASSES)) r.appendChild(cell(CLASSES[c].name, heroDef(hero(c)), ANIMS_HERO, Z));
+      r = section('Capigliature');
+      for (const [k, n] of Object.entries(HAIR_STYLES)) r.appendChild(cell(n, heroDef(hero('cantore', { hairStyle: k, acc: 'nessuno', hair: LOOK.hair[3] })), ['idle'], Z, true));
+      r = section('Barbe');
+      for (const [k, n] of Object.entries(BEARDS)) r.appendChild(cell(n, heroDef(hero('lama', { beard: k, acc: 'nessuno', hair: LOOK.hair[1] })), ['idle'], Z, true));
+      r = section('Copricapi');
+      for (const [k, n] of Object.entries(ACCESSORIES)) r.appendChild(cell(n, heroDef(hero('ombra', { acc: k })), ['idle'], Z, true));
+      r = section('Trasformazioni');
+      for (const [k, t] of Object.entries(TRANSFORMS)) r.appendChild(cell(t.name, heroDef(hero('arcanista', { acc: 'nessuno' }, { transforms: [k] })), ['idle'], Z, true));
+      r = section('Armi per livello', 'attesa e attacco con ogni arma del negozio');
+      const clsFor = { spada: 'lama', pugnale: 'ombra', bastone: 'arcanista', arco: 'cacciatrice', mazza: 'custode', liuto: 'cantore', lanterna: 'custode' };
+      for (const [id, it] of Object.entries(ITEMS)) if (it.slot === 'weapon') r.appendChild(cell(it.name, heroDef(hero(clsFor[it.wtype] || 'lama', {}, { equip: { weapon: { base: id } } })), ['idle', 'attack'], Z));
+      r = section('Colori della pelle e degli abiti');
+      LOOK.skin.forEach((s, i) => r.appendChild(cell(s, heroDef(hero(Object.keys(CLASSES)[i % 6], { skin: s, cloth: LOOK.cloth[(i + 1) % LOOK.cloth.length], hair: LOOK.hair[(i * 3) % LOOK.hair.length], hairStyle: Object.keys(HAIR_STYLES)[i % 9] })), ['idle'], Z, true)));
+      r = section('Nemici', 'attesa · attacco · magia · colpito');
+      for (const id of Object.keys(ENEMIES)) r.appendChild(cell(ENEMIES[id].name, enemyDef(id), ANIMS_ENEMY, Math.max(1, Z - 1)));
+    }
+    zoomSel.onchange = render;
+    render();
+  </script>
+</body>
+</html>

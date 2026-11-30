@@ -2,6 +2,8 @@
 // Usate in battaglia e sulla mappa (Rig, in 3D) e per ritratti/anteprime (drawRig2D, su tela).
 import * as THREE from 'three';
 import { rigDefForHero, rigDefForEnemy, OVERRIDES } from './rigparts.js';
+import { drawFigure } from './figure.js';
+import { renderHero, heroPoses, FRAME } from './pix3d.js';
 
 export const RIG_PX = 0.027; // unità mondo per pixel di sprite
 const LAYER = 0.03; // distanza in profondità tra i pezzi
@@ -30,6 +32,8 @@ const ATTACKS = {
   liuto: [[0.2, { armL: -0.6, glow: 1 }], [0.35, { armL: -1.4, glow: 1 }], [0.5, { armL: -0.6, glow: 1 }], [0.65, { armL: -1.4, glow: 1 }]],
 };
 const CAST = [[0.35, { armU: 3.0, armL: 0.2, armB: 2.8, head: -0.15, hips: -0.06, glow: 1, dy: 2 }], [0.75, { armU: 3.05, armL: 0.25, armB: 2.85, head: -0.15, glow: 1, dy: 2 }]];
+// pose per le figure disegnate (figure.js): braccia avanti e in alto, arma verso il cielo, lontano dal viso
+const CAST_FIG = [[0.35, { armU: -2.1, armL: -0.4, weapon: -0.64, armB: -2.0, head: -0.1, hips: -0.04, glow: 1, dy: 1 }], [0.75, { armU: -2.2, armL: -0.35, weapon: -0.59, armB: -2.1, head: -0.1, glow: 1, dy: 1 }]];
 const HURT = [[0.25, { hips: -0.28, head: 0.25, armU: 0.6, armB: 0.8, legF: 0.2, dx: 3 }]];
 
 function keyframes(frames, base, k) {
@@ -66,11 +70,12 @@ export function poseFor(def, anim, t, time, dur = 1) {
         return { ...base, legF: Math.sin(w) * 0.55, legB: -Math.sin(w) * 0.55, armB: -Math.sin(w) * 0.4, armU: hold.armU + Math.sin(w) * 0.25, skirt: Math.sin(w) * 0.08, cloak: 0.35 + Math.sin(w) * 0.12, tail: 0.3 + Math.sin(w * 2) * 0.15, hips: 0.06, dy: Math.abs(Math.sin(w)) * 2 };
       }
       case 'attack': return { ...base, ...keyframes(ATTACKS[def.weapon] || SLASH, base, k) };
-      case 'cast': return { ...base, ...keyframes(CAST, base, k) };
+      case 'cast': return { ...base, ...keyframes(def.fig ? CAST_FIG : CAST, base, k) };
       case 'hurt': return { ...base, ...keyframes(HURT, base, k) };
       case 'guard': return { ...base, armU: -0.9, armL: -1.3, weapon: hold.weapon + 0.6, hips: 0.06, legF: -0.25, legB: 0.25, dy: -1 };
-      case 'ko': return { ...base, hips: -0.3, head: 0.4, armU: 0.5, armL: 0.3, armB: 0.6, legF: -1.25, legB: 0.95, weapon: 1.2, dy: -9, cloak: 0.4, tail: 0.4 };
-      case 'cheer': return { ...base, armU: 3.1 + Math.sin(ph * 8) * 0.2, armL: 0.1, weapon: 0.1, armB: 2.6, head: -0.15, dy: Math.abs(Math.sin(ph * 6)) * 4 };
+      case 'ko': return { ...base, hips: -0.3, head: 0.4, armU: 0.5, armL: 0.3, armB: 0.6, legF: -1.25, legB: 0.95, weapon: 1.2, dy: def.koDy ?? -9, cloak: 0.4, tail: 0.4 };
+      case 'cheer': if (def.fig) return { ...base, armU: -2.7 + Math.sin(ph * 8) * 0.15, armL: -0.2, weapon: -0.24, armB: 2.4, head: -0.15, dy: Math.abs(Math.sin(ph * 6)) * 3 };
+        return { ...base, armU: 3.1 + Math.sin(ph * 8) * 0.2, armL: 0.1, weapon: 0.1, armB: 2.6, head: -0.15, dy: Math.abs(Math.sin(ph * 6)) * 4 };
       default: return base;
     }
   }
@@ -97,6 +102,11 @@ export function poseFor(def, anim, t, time, dur = 1) {
   return base;
 }
 export const ANIM_DUR = { attack: 0.7, cast: 0.9, hurt: 0.45 };
+// istanti (0..1) dei fotogrammi chiave dell'attacco: la battaglia 2D li usa come fotogrammi disegnati
+export function attackKeys(def) {
+  if (def.family === 'humanoid') return (ATTACKS[def.weapon] || SLASH).map((k) => k[0]);
+  return [0.35, 0.55];
+}
 
 // ---------- marionetta 3D ----------
 const texCache = new WeakMap();
@@ -176,6 +186,7 @@ export class Rig {
 
 // ---------- disegno 2D (ritratti, anteprime) ----------
 export function drawRig2D(ctx, def, pose, scale, fx, fy) {
+  if (def.fig) return drawFigure(ctx, def, pose, scale, fx, fy); // umanoidi: disegnati per posa, senza rotazioni
   ctx.imageSmoothingEnabled = false;
   const M = {};
   const list = [];
@@ -196,6 +207,13 @@ export function drawRig2D(ctx, def, pose, scale, fx, fy) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
+// ritaglio ingrandito di un fotogramma in pixel art
+function pixCrop(src, x, y, w, h, scale) {
+  const c = document.createElement('canvas'); c.width = w * scale; c.height = h * scale;
+  const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(src, x, y, w, h, 0, 0, c.width, c.height);
+  return c;
+}
 // ---------- cache e funzioni per l'interfaccia ----------
 const defCache = new Map();
 export function heroKey(hero) { return JSON.stringify([hero.cls, hero.look, hero.transforms, hero.equip?.weapon?.base]); }
@@ -220,14 +238,16 @@ function render(def, pose, W, H, scale, fx, fy) {
 export function heroPortrait(hero, scale = 3) {
   return memo('hp' + scale + heroKey(hero), () => {
     const def = heroDef(hero);
-    const hip = def.parts[0].at[1];
-    const S = 22 * scale;
-    return render(def, poseFor(def, 'idle', 0, 0), S, S, scale, S / 2 + 1 * scale, S + (hip + 18) * scale - 2 * scale).toDataURL();
+    if (def.pix) return pixCrop(renderHero(def.pix, heroPoses(def.pix, 'idle')[0], 0.4, 0.2), FRAME.fx - 11, FRAME.fy - 41, 22, 22, scale).toDataURL();
+    const neck = def.neckY ?? def.parts[0].at[1] + 20; // base del collo
+    const S = (def.headW || 22) * scale;
+    return render(def, poseFor(def, 'idle', 0, 0), S, S, scale, S / 2 + 1 * scale, S + (neck - 2) * scale - 2 * scale).toDataURL();
   });
 }
 export function heroFull(hero, scale = 3) {
   return memo('hf' + scale + heroKey(hero), () => {
     const def = heroDef(hero);
+    if (def.pix) return pixCrop(renderHero(def.pix, heroPoses(def.pix, 'idle')[0], 0.5, 0.25), FRAME.fx - 20, FRAME.fy - 46, 40, 50, scale).toDataURL();
     const W = 48 * scale, H = (def.height + 8) * scale;
     return render(def, poseFor(def, 'idle', 0, 0), W, H, scale, W / 2, H - 2 * scale).toDataURL();
   });
@@ -236,6 +256,16 @@ export function heroFull(hero, scale = 3) {
 export function heroStrip(hero, anim, n = 8, scale = 4) {
   return memo(`hs${scale}${anim}${n}` + heroKey(hero), () => {
     const def = heroDef(hero);
+    if (def.pix) {
+      // in riposo l'eroe gira su se stesso (8 direzioni); le altre animazioni nella vista di battaglia
+      const frames = anim === 'idle' ? [0, 1, 2, 3, 4, 5, 6, 7].map((k) => renderHero(def.pix, heroPoses(def.pix, 'idle')[k % 2], (k * Math.PI) / 4, 0.3))
+        : heroPoses(def.pix, anim).map((p) => renderHero(def.pix, p, Math.PI / 3, 0.3));
+      const fw = 44 * scale, fh = 52 * scale;
+      const c = document.createElement('canvas'); c.width = fw * frames.length; c.height = fh;
+      const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+      frames.forEach((f, i) => ctx.drawImage(f, FRAME.fx - 22, FRAME.fy - 48, 44, 52, i * fw, 0, fw, fh));
+      return { url: c.toDataURL(), w: fw, h: fh, n: frames.length, dur: anim === 'idle' ? 4 : anim === 'walk' ? 0.6 : frames.length * 0.22 };
+    }
     const fw = 48 * scale, fh = (def.height + 8) * scale;
     const c = document.createElement('canvas'); c.width = fw * n; c.height = fh;
     const ctx = c.getContext('2d');
@@ -250,6 +280,17 @@ export function heroStrip(hero, anim, n = 8, scale = 4) {
 export function enemyPortrait(id) {
   return memo('ep' + id, () => {
     const def = enemyDef(id);
+    if (def.pix) { // umanoidi in pixel art: la figura intera, adattata al riquadro
+      const f = renderHero(def.pix, heroPoses(def.pix, 'idle')[0], -0.6, 0.3, { k: 1.45, headK: 0.74 });
+      const d = f.getContext('2d').getImageData(0, 0, f.width, f.height).data;
+      let x0 = f.width, y0 = f.height, x1 = 0, y1 = 0;
+      for (let y = 0; y < f.height; y++) for (let x = 0; x < f.width; x++) if (d[(y * f.width + x) * 4 + 3]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      const S = 48, w = x1 - x0 + 1, h = y1 - y0 + 1, sc = Math.min(1, (S - 2) / Math.max(w, h));
+      const c = document.createElement('canvas'); c.width = S; c.height = S;
+      const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(f, x0, y0, w, h, Math.round((S - w * sc) / 2), Math.round(S - 1 - h * sc), Math.round(w * sc), Math.round(h * sc));
+      return c.toDataURL();
+    }
     const S = 48;
     const wide = { beast: 58, flyer: 52, slime: 36, humanoid: 30 }[def.family] || 40; // larghezza approssimativa per famiglia
     const sc = Math.min(1.4, (S - 4) / Math.max(def.height, wide));

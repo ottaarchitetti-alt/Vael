@@ -1,6 +1,7 @@
 // Diorama esagonale HD-2D della mappa di viaggio
 import { THREE, texFromCanvas } from './engine.js';
-import { Rig, heroDef, heroPortrait } from './rig.js';
+import { heroDef, heroPortrait } from './rig.js';
+import { renderHero, heroPoses, FRAME } from './pix3d.js';
 import { tileTexture, sideTexture, mix, poiIcon, glowTexture } from './pixel.js';
 import { BIOMES, ACTS } from '/shared/data/mythic.js';
 import { prop, animateProp } from './props.js';
@@ -78,6 +79,42 @@ function heroMarker(hero) {
   return sp;
 }
 
+// ---------- eroi sulla mappa: atlante 8 direzioni × (riposo 2 + passo 4 + KO 1) ----------
+const HERO_PX = 0.075; // unità mondo per pixel dello sprite: eroi leggibili anche nel diorama grande
+const MAP_PITCH = 0.36; // inclinazione con cui l'eroe è «fotografato» per la mappa
+function heroSprite8(hero) {
+  const spec = heroDef(hero).pix;
+  const { W, H, fy } = FRAME;
+  const cols = 7;
+  const atlas = document.createElement('canvas'); atlas.width = W * cols; atlas.height = H * 8;
+  const ax = atlas.getContext('2d');
+  const idle = heroPoses(spec, 'idle'), walk = heroPoses(spec, 'walk'), ko = heroPoses(spec, 'ko');
+  const poses = [idle[0], idle[1], ...walk, ko[0]];
+  for (let d = 0; d < 8; d++) poses.forEach((p, c) => ax.drawImage(renderHero(spec, p, (d * Math.PI) / 4, MAP_PITCH), c * W, d * H));
+  const tex = texFromCanvas(atlas);
+  tex.repeat.set(1 / cols, 1 / 8);
+  // il piano è verticale e la camera guarda dall'alto: lo si allunga per compensare lo scorcio
+  const stretch = 1 / Math.cos(ISO_PITCH);
+  const w = W * HERO_PX, h = H * HERO_PX * stretch;
+  const geo = new THREE.PlaneGeometry(w, h);
+  geo.translate(0, h / 2 - (H - fy) * HERO_PX * stretch, 0);
+  const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, metalness: 0, emissive: new THREE.Color('#ffffff'), emissiveMap: tex, emissiveIntensity: 0.55 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
+  const g = new THREE.Group();
+  g.add(mesh);
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(0.34, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false }));
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.012;
+  g.add(blob);
+  g.mesh = mesh; g.blob = blob; g.rig = { h: 38 * HERO_PX * stretch };
+  // le righe dell'atlante partono dall'alto, le coordinate della texture dal basso
+  g.setFrame = (d, c) => { tex.offset.set(c / cols, 1 - (d + 1) / 8); };
+  g.setFrame(1, 0);
+  g.dispose = () => { tex.dispose(); mat.dispose(); geo.dispose(); };
+  return g;
+}
+
 export class WorldView {
   constructor(engine) {
     this.engine = engine;
@@ -115,7 +152,8 @@ export class WorldView {
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.02;
     s.add(this.sun); s.add(this.sun.target);
-    s.add(new THREE.AmbientLight('#4a3a5a', 0.6));
+    this.amb = new THREE.AmbientLight('#4a3a5a', 0.6); s.add(this.amb);
+    this.tod = this.todGoal = 0.3; // ora del giorno, continua: parte intera = giorno, 0.25 alba, 0.5 mezzogiorno, 0.75 tramonto
     // pool di luci puntiformi (lanterne, fuochi, fari)
     for (let i = 0; i < 8; i++) { const l = new THREE.PointLight('#ffb547', 0, 7 * S, 1.6); s.add(l); this.lights.push(l); }
     // mare di nebbia sotto il diorama
@@ -223,8 +261,7 @@ export class WorldView {
     this.scene.fog = new THREE.FogExp2(act.fog, 0.024 / S);
     this.scene.background = new THREE.Color(act.fog).multiplyScalar(0.6);
     this.mist.material.color.set(act.fog).multiplyScalar(0.5);
-    this.sun.color.set(act.sky[2]).lerp(new THREE.Color('#ffffff'), 0.6);
-    this.hemi.color.set(act.sky[1]).lerp(new THREE.Color('#d8d0f0'), 0.65);
+    this.actLook = act; // i colori dell'atto tingono cielo e nebbia; la luce la decide l'ora del giorno (applyDaylight)
     // centro
     let cx = 0, cz = 0, n = 0;
     for (const t of Object.values(map.tiles)) { const p = hexPos(t.q, t.r); cx += p.x; cz += p.z; n++; }
@@ -395,6 +432,55 @@ export class WorldView {
     if (bd.water) entry.mesh.position.y = -0.62 * S;
   }
 
+  // ---------- giorno e notte ----------
+  // L'ora segue i turni: ogni giorno gli eroi agiscono uno dopo l'altro (travel.order), quindi il primo
+  // apre all'alba, l'ultimo chiude al tramonto e il passaggio al giorno dopo attraversa la notte.
+  // Nell'Abisso il tempo avanza di un quarto di giornata a ogni piano.
+  syncDaylight(state) {
+    let goal;
+    if (state.endless && state.phase === 'abyss') goal = 1 + (state.endless.floor || 0) * 0.25 + 0.3;
+    else if (state.travel?.order?.length) {
+      const t = state.travel, n = t.order.length;
+      const p = Math.min(1, (t.cur + (t.stage === 'roll' || t.stage === 'dawn' ? 0 : 0.5)) / n);
+      goal = (state.day || 1) + 0.27 + p * 0.5;
+    } else return;
+    if (!this.todSet || Math.abs(goal - this.todGoal) > 3) { this.tod = goal; this.todSet = true; } // primo arrivo o salto lungo: niente giorni di corsa
+    this.todGoal = goal;
+  }
+  applyDaylight(dt, t) {
+    // l'ora scorre morbida verso quella dei turni (attraversando la notte quando cambia il giorno)
+    this.tod += (this.todGoal - this.tod) * Math.min(1, dt * 0.6);
+    const f = ((this.tod % 1) + 1) % 1;
+    const ang = (f - 0.25) * Math.PI * 2;
+    const elev = Math.sin(ang); // −1 mezzanotte, 1 mezzogiorno
+    const sm = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+    const day = sm(-0.1, 0.4, elev), dusk = Math.exp(-(elev * elev) / 0.06) * sm(-0.55, -0.25, elev);
+    this.dayK = day;
+    const A = this.actLook || ACTS[1];
+    const C = (h) => new THREE.Color(h);
+    // sole o luna: il sole sorge a est e tramonta a ovest, di notte una luna fredda dall'altra parte
+    const up = Math.abs(elev), R = 50;
+    const az = elev >= 0 ? ang : ang + Math.PI;
+    this.sun.position.set(this.target.x + Math.cos(az) * R, 12 + up * 40, this.target.z + Math.sin(az) * R * 0.6 + 14);
+    this.sun.target.position.copy(this.target);
+    const sunCol = C('#9fb0e8').lerp(C('#ff9a5a'), Math.min(1, dusk + day * 0.4)).lerp(C('#fff2dc'), sm(0.15, 0.6, elev));
+    this.sun.color.copy(sunCol);
+    this.sun.intensity = elev >= 0 ? 0.8 + 1.9 * day : 0.95; // di notte una luna chiara: la mappa resta leggibile
+    this.hemi.color.copy(C('#8a9ad8').lerp(C('#f0b088'), dusk * 0.6).lerp(C(A.sky[2]).lerp(C('#dfe8ff'), 0.6), day));
+    this.hemi.groundColor.copy(C('#3a3448').lerp(C('#6a5a40'), day));
+    this.hemi.intensity = 1.4 + 0.45 * day;
+    this.amb.color.copy(C('#3e4878').lerp(C('#6a6470'), day));
+    this.amb.intensity = 0.95 - 0.15 * day;
+    // nebbia e cielo: crepuscolo dell'atto di notte, foschia chiara di giorno, rosata ad alba e tramonto
+    const fogCol = C(A.fog).lerp(C('#56649c'), 0.6).lerp(C('#d6906a'), dusk * 0.32).lerp(C(A.fog).lerp(C('#c8d0e0'), 0.62), day);
+    if (this.scene.fog) this.scene.fog.color.copy(fogCol);
+    (this.scene.background ||= new THREE.Color()).copy(fogCol).multiplyScalar(0.8);
+    this.mist.material.color.copy(fogCol).multiplyScalar(0.62);
+    this.engine.renderer.toneMappingExposure = 1.0 + 0.2 * day;
+    this.engine.grade.uniforms.vignette.value = 0.55 - 0.2 * day;
+    this.lampK = 0.35 + 0.65 * (1 - day); // lanterne e fuochi contano di più al buio
+  }
+
   sync(state, myReach) {
     const map = state.map;
     if (!map) return;
@@ -408,6 +494,7 @@ export class WorldView {
       for (const t of Object.values(map.tiles)) if (t.poi) { const e = this.tiles.get(hkey(t.q, t.r)); if (e) this.updateTile(e, t, state); }
     }
     this.syncParty(state);
+    this.syncDaylight(state);
     this.state = state;
     this.setReach(myReach || new Set());
   }
@@ -419,14 +506,14 @@ export class WorldView {
     if (key !== this.partyKey) {
       for (const sp of this.partySprites) { this.scene.remove(sp); sp.dispose(); }
       this.partySprites = heroes.map((h, i) => {
-        // marionetta in pixel art: braccia, gambe e arma si muovono separatamente
-        const rig = new Rig(heroDef(h));
-        const sp = rig.group;
+        // sprite in pixel art a 8 direzioni: mostra il lato giusto anche quando si ruota la visuale
+        const sp = heroSprite8(h);
         const marker = heroMarker(h);
         this.scene.add(marker);
-        sp.mesh = rig.mesh; sp.blob = rig.blob; sp.rig = rig; sp.marker = marker;
-        sp.dispose = () => { rig.dispose(); this.scene.remove(marker); marker.dispose(); };
-        sp.userData = { id: h.id, phase: i * 0.7, facing: 1 };
+        sp.marker = marker;
+        const disp = sp.dispose;
+        sp.dispose = () => { disp(); this.scene.remove(marker); marker.dispose(); };
+        sp.userData = { id: h.id, phase: i * 0.7, facing: 1, heading: YAW - Math.PI / 4 };
         this.scene.add(sp);
         return sp;
       });
@@ -596,6 +683,7 @@ export class WorldView {
     // verso sullo schermo: lo sprite è disegnato rivolto a sinistra, verso destra si specchia
     const dir = (next.x - f.x) * RIGHT.x + (next.z - f.z) * RIGHT.z;
     if (Math.abs(dir) > 0.05) u.facing = dir > 0 ? -1 : 1;
+    if (Math.hypot(next.x - f.x, next.z - f.z) > 0.05) u.heading = Math.atan2(next.x - f.x, next.z - f.z); // direzione di marcia sul terreno
     u.cur.x = f.x + (next.x - f.x) * k;
     u.cur.z = f.z + (next.z - f.z) * k;
     const dy = next.y - f.y;
@@ -658,12 +746,15 @@ export class WorldView {
         const moving = this.walk(sp, u, dt);
         sp.position.copy(u.cur);
         sp.rotation.y = YAW;
-        sp.rig.setAnim(!u.alive ? 'ko' : moving ? 'walk' : 'idle');
-        sp.rig.update(dt);
+        // direzione rispetto alla camera → una delle 8 viste; fotogramma dell'animazione
+        const rel = ((YAW - (u.heading ?? YAW)) / (Math.PI / 4)) % 8;
+        const dirI = ((Math.round(rel) % 8) + 8) % 8;
+        const col = !u.alive ? 6 : moving ? 2 + (Math.floor(t * 8 + u.phase) % 4) : Math.floor(t * 1.8 + u.phase) % 2;
+        sp.setFrame(dirI, col);
         // atterrando dopo un salto di quota il corpo si schiaccia un attimo e torna su
         u.squash = Math.max(0, (u.squash || 0) - dt * 5);
         const big = u.active ? 1.06 : 1, sq = Math.sin(u.squash * Math.PI) * u.squash;
-        sp.mesh.scale.set(u.facing * big * (1 + sq * 0.18), big * (1 - sq * 0.22), 1);
+        sp.mesh.scale.set(big * (1 + sq * 0.18), big * (1 - sq * 0.22), 1);
         if (u.active) {
           this.activeRing.visible = true;
           this.activeRing.position.set(u.cur.x, u.cur.y + 0.04, u.cur.z);
@@ -691,6 +782,8 @@ export class WorldView {
         this._ft ||= new THREE.Vector3();
         // nell'Abisso la camera inquadra tutto il piccolo diorama, porte comprese
         this._ft.copy(this.abyssView && this.center ? this.center : this.partyPos);
+        // il gruppo sta un po' sopra il centro: in basso ci sono il pannello del turno e le schede degli eroi
+        if (!this.abyssView) this._ft.addScaledVector(DOWN, this.viewH() * 0.16);
         this.camTarget.lerp(this._ft, Math.min(1, dt * 3));
       }
     }
@@ -707,8 +800,7 @@ export class WorldView {
       this.target.z + Math.cos(YAW) * Math.cos(ISO_PITCH) * CAM_DIST);
     this.camera.lookAt(this.target.x, this.target.y + 0.4, this.target.z);
     // sole che segue la camera (ombre stabili)
-    this.sun.position.set(this.target.x - 30, 42, this.target.z + 18);
-    this.sun.target.position.copy(this.target);
+    this.applyDaylight(dt, t);
     // l'area delle ombre segue lo zoom
     const shc = this.sun.shadow.camera, ext = Math.max(30, vh * asp * 1.25);
     if (shc.right !== ext) { Object.assign(shc, { left: -ext, right: ext, top: ext, bottom: -ext }); shc.updateProjectionMatrix(); }
@@ -729,7 +821,7 @@ export class WorldView {
       const gp = it.s.entry.group.position;
       l.position.set(gp.x, it.s.entry.poiGroup.position.y + 1.0 * DS, gp.z + 0.3 * S);
       l.color.set(it.s.color);
-      l.intensity = it.s.i * 9 * (it.s.flicker ? 0.85 + Math.sin(t * 13 + i) * 0.1 + Math.sin(t * 7.3) * 0.08 : 1);
+      l.intensity = (this.lampK ?? 1) * it.s.i * 9 * (it.s.flicker ? 0.85 + Math.sin(t * 13 + i) * 0.1 + Math.sin(t * 7.3) * 0.08 : 1);
     });
     // cenere
     const ap = this.ash.geometry.attributes.position;
@@ -753,7 +845,7 @@ export class WorldView {
     }
     fp.needsUpdate = true;
     this.flies.position.set(this.target.x, 0, this.target.z);
-    this.flies.material.opacity = 0.5 + Math.sin(t * 3) * 0.3;
+    this.flies.material.opacity = (0.5 + Math.sin(t * 3) * 0.3) * (1 - (this.dayK ?? 0) * 0.9); // le lucciole si vedono di notte
   }
 }
 

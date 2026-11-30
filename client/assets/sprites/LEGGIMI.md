@@ -29,3 +29,8 @@ Chiavi dei nemici: `enemy/<id nemico>/<pezzo>` (gli id sono in `shared/data/enem
 I nemici umanoidi usano gli stessi pezzi degli eroi; le bestie usano `body`, `head`, `leg`, `tail`
 (il granchio `claw` al posto di `head`); le creature volanti `body`, `head`, `wing` (lo spettro `arm`);
 le melme solo `body`.
+
+> **Nota (eroi in pixel art a 8 direzioni):** gli eroi ora sono piccoli modelli 3D «fotografati» in pixel art
+> (`client/js/render/pix3d.js`), così si vedono da tutte le 8 direzioni sulla mappa e di tre quarti in battaglia.
+> Per questo i PNG con chiavi `hero/...` non vengono più usati; quelli dei nemici (`enemy/...`) sì.
+> Per vedere tutti gli sprite apri `/dev/sprites.html` con il server avviato.
