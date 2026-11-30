@@ -116,22 +116,36 @@ function boxOf(def, mult = 1) {
 }
 
 // ---------- cursore a mano ----------
+// la classica manina col dito teso: disegnata in verticale, poi ruotata così che il dito punti il bersaglio a destra
 function handCursor() {
   const rows = [
-    '..KKKK......',
-    '.KWWWWKKKK..',
-    'KWWWWWWWWWK.',
-    'KWWWWKKKKKK.',
-    'KWWWWWWWWK..',
-    'KGWWWKKKK...',
-    'KGWWWWWWK...',
-    '.KGGWKKK....',
-    '..KKKK......',
+    '....KK..........',
+    '...KWWK.........',
+    '...KWWK.........',
+    '...KWWK.........',
+    '...KWWKKK.......',
+    '...KWWKWWKKK....',
+    '...KWWKWWKWWKK..',
+    '...KWWKWWKWWKWK.',
+    'KK.KWWKWWKWWKWK.',
+    'KWKKWWWWWWWWWWK.',
+    'KWWKWWWWWWWWWGK.',
+    '.KWWWWWWWWWWWGK.',
+    '.KWWWWWWWWWWWGK.',
+    '..KWWWWWWWWWWGK.',
+    '..KWWWWWWWWWGK..',
+    '...KWWWWWWWWGK..',
+    '...KWWWWWWWWGK..',
+    '...KKKKKKKKKKK..',
   ];
-  const c = document.createElement('canvas'); c.width = 12; c.height = rows.length;
-  const x = c.getContext('2d');
-  const col = { K: '#10101c', W: '#ffffff', G: '#a8a8c8' };
+  const w = rows[0].length, h = rows.length;
+  const up = document.createElement('canvas'); up.width = w; up.height = h;
+  const x = up.getContext('2d');
+  const col = { K: '#10101c', W: '#ffffff', G: '#b8b8d0' };
   rows.forEach((r, y) => [...r].forEach((ch, X) => { if (col[ch]) { x.fillStyle = col[ch]; x.fillRect(X, y, 1, 1); } }));
+  const c = document.createElement('canvas'); c.width = h; c.height = w;
+  const r = c.getContext('2d'); r.imageSmoothingEnabled = false;
+  r.translate(h, 0); r.rotate(Math.PI / 2); r.drawImage(up, 0, 0);
   return c;
 }
 
@@ -637,7 +651,8 @@ export class BattleView {
     if (this.targets.size) {
       const pick = this.targets.has(this.hoverId) ? this.hoverId : [...this.targets][0];
       const e = this.units.get(pick);
-      if (e) ctx.drawImage(this.hand, Math.round(e.x - e.box.w / 2 - 14 + Math.round(Math.sin(t * 10) * 1.5)), Math.round(e.y - e.box.h * 0.55));
+      // la punta del dito (bordo destro, 4-5 px dall'alto) tocca il fianco del bersaglio e ondeggia avanti e indietro
+      if (e) ctx.drawImage(this.hand, Math.round(e.x - e.box.w / 2 - this.hand.width - 2 + Math.round(Math.sin(t * 10) * 1.5)), Math.round(e.y - e.box.h * 0.55 - 2));
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (this.flashA > 0) { ctx.globalAlpha = Math.min(1, this.flashA); ctx.fillStyle = this.flashCol; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; this.flashA = Math.max(0, this.flashA - dt * 2.4); }
